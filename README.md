@@ -1,6 +1,6 @@
 # EngineJS (Technical Preview)
 
-EngineJS is a specs-driven TypeScript + Express backend framework for building schema-as-code systems:
+EngineJS is a TypeScript + Express backend framework for building schema-as-code systems:
 
 - JSON DSL models → runtime + Sequelize models
 - generic CRUD with ACL + configurable multi-subject RLS
