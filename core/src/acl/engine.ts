@@ -29,7 +29,7 @@ export class AclEngine {
     return { allow: true };
   }
 
-  // Field pruning is implemented later (specs/06-auth-acl-rls.md).
+  // Field pruning is not implemented. pruneRead returns the row unchanged.
   pruneRead<T>(row: T): T {
     return row;
   }

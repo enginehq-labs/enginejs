@@ -1,6 +1,5 @@
 # Monorepo root is private; this is defensive.
 node_modules/
-specs/
 tools/
 core/
 express/

@@ -16,4 +16,4 @@ This package provides building blocks (token + session services) that you can pl
 
 - Access tokens: `signActorAccessTokenHS256`, `verifyActorAccessTokenHS256`
 - Sessions: `SessionService` + `AuthSessionStore` implementations
-- Sequelize store: `import { SequelizeAuthSessionStore } from '@enginehq/auth/sequelize'` (expects the `auth_session` DSL/meta model fields from `enginejs/specs/12-auth-sessions.md`)
+- Sequelize store: `import { SequelizeAuthSessionStore } from '@enginehq/auth/sequelize'` (expects the `auth_session` DSL/meta model fields in `docs/framework/auth.md`, section "Session Stores")

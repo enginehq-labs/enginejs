@@ -25,4 +25,4 @@ Try:
 
 Notes:
 
-- This example uses file-based workflows (`engine.workflows.registry` defaults to `fs`); see `specs/08-workflows-outbox.md` for DB-backed workflow storage and `enginehq workflows sync`.
+- This example uses file-based workflows (`engine.workflows.registry` defaults to `fs`); see the root `README.md` for DB-backed workflow storage and `enginehq workflows sync`.

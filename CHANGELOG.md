@@ -1,0 +1,124 @@
+# Changelog
+
+This file records the changes in each release of the EngineJS packages:
+`@enginehq/core`, `@enginehq/auth`, `@enginehq/express` and `enginehq`.
+
+All four packages use one version. EngineJS follows Semantic Versioning. During the
+Technical Preview, a minor release can contain breaking changes. Each breaking change
+is in the "Breaking changes" list of its release.
+
+## Unreleased
+
+Changes on `main` after v0.1.2.
+
+### Breaking changes
+
+- `createEngineExpressApp` is async. It returns `Promise<Express>`. Use `await` at each
+  call site.
+- The generic CRUD router mounts at `http.crudPath`. The default is `/api/crud`. In
+  0.1.2 the router mounted at `/api`.
+- Per-model pipeline specs are in the DSL, in `model.pipelines`. The `pipeline/`
+  folder holds only pipeline function code: ops, validators and transforms.
+- Safe sync is mandatory. An app must have the `dsl` snapshot meta model.
+  `enginehq init` scaffolds `dsl/meta/dsl.json`.
+- The JWT secret must have 32 or more characters. The scaffolds and the examples have
+  no `dev` fallback secret. (#14)
+
+### Added
+
+- `enginehq sync` command for safe schema sync.
+- DB-backed workflow registry: `engine.workflows.registry = "db"`, the `workflow` meta
+  model and the `enginehq workflows sync` command. The `workflow` model has `slug`,
+  `name` and `description` fields.
+- Workflow management through the generic CRUD router, with ACL and RLS from
+  `workflow.access`. A CRUD write updates the in-memory workflow registry. A restart
+  is not necessary.
+- Field-level validators and transforms in `pipeline/`. `enginehq` loads them, and the
+  DSL calls them by name.
+- File-based routing with a route autoloader. The `http.basePath`, `http.crudPath`,
+  `http.adminPath` and `http.routesPath` settings set the route paths.
+- Structured logging with `LogManager` and a request context.
+- End-to-end tracing. The Express middleware, the workflow runner and the Sequelize
+  queries carry a `traceId`.
+- Pretty log output for development in the CLI.
+- Built-in auth routes (`auth.local`): `POST /register`, `/login`, `/refresh`,
+  `/logout` and `GET /me` under `<basePath>/auth`.
+- The runtime sets a JWT `actorResolver` when `auth.jwt.accessSecret` has a value.
+- `hashPassword` and `verifyPasswordHash` (PBKDF2-SHA256) in `@enginehq/auth`.
+- `hashPassword` pipeline op, so CRUD writes hash passwords. (#7)
+- `enginehq init --auth` scaffolds a user model, the `auth.local` config and
+  `dsl/meta/auth_session.json`.
+- Configurable auth session store. `auth.sessions.store` accepts `auto` (the default),
+  `memory` or `model`. `auth.sessions.modelKey` sets the model (default
+  `auth_session`). A store in the service registry as `authSessionStore` has
+  priority. The runtime logs the store that it uses.
+- `SequelizeAuthSessionStore` is also exported from the root of `@enginehq/auth`.
+- Each `bypassAclRls` call writes the info log line `[crud] audited bypass`. (#14)
+- Link shortener example with analytics, ACL, RLS and workflows.
+
+### Changed
+
+- The default DSL schema is versioned and ships with EngineJS. An app does not need
+  its own `dsl/schema.json`.
+- `CrudService` in `@enginehq/core` does all CRUD operations. It supports complex
+  filters, deep includes and atomic junction updates. The Express CRUD router calls
+  `CrudService`.
+- The payload processing utilities moved from `@enginehq/express` to `@enginehq/core`.
+- `enginehq init` scaffolds `enginehq start` and `enginehq dev` scripts.
+- The project targets Node.js 22 or later.
+
+### Fixed
+
+- `enginehq start` and `enginehq dev` start the app. Before, the commands exited 0
+  with no output. The runtime also uses `http.host`.
+- File-based routes with a dynamic segment, such as `routes/r/[slug].ts`, mount at the
+  correct path. A route module can read a parameter in the middle of the path.
+- The CLI scaffold served the hello route at `/api/hello/api/hello`.
+- `@enginehq/express` declares its dependency on `@enginehq/auth`.
+- `POST /auth/logout` revokes the session. Before, the refresh token stayed valid.
+- Login finds the user with an exact email match. Before, login checked the password
+  against the newest user. (#7)
+- With `workflows.registry: 'db'`, a CRUD write to a workflow updates the runtime
+  registry again.
+- `CrudService.read` with `bypassAclRls` runs the response pipeline. (#5)
+- The bypass paths and the delete path run all pipeline phases. A bypass update runs
+  `hashPassword`. (#15)
+- CRUD query defects (#16):
+  - `find` searches `auto_name` and the `canfind` fields.
+  - A filter on a `save: false` field does not reach SQL.
+  - Filters on integer and bigint junction fields work.
+  - A `*` in a filter value matches any text.
+  - `includeDeleted` and `includeArchived` accept only `1`, `true` and `yes`.
+  - `read` limits `includeDepth` to 10, as `list` does.
+
+### Security
+
+- An RLS `via` chain that cannot convert denies all rows. `engine.init` rejects an
+  invalid `via` chain. (#14)
+- `CrudService` applies the RLS write guard again after the pipelines. (#14)
+- A `via` create or update policy checks the written row inside the write
+  transaction. (#14)
+- Register ignores the roles that the client sends. (#7)
+- The `enginehq init --auth` user model hides `password_hash` and denies anonymous
+  create, read and update. (#7)
+
+### Repository
+
+- A GitHub Actions workflow runs build, typecheck, unit tests and integration tests.
+  It fails if an integration test skips.
+- The integration tests run only on PostgreSQL. SQLite is removed.
+- Conductor and the `specs/` directory are removed. `AGENTS.md`, `CLAUDE.md` and
+  `docs/framework/` hold the project rules and documentation. (#13)
+- `RELEASING.md` gives a release procedure for the current repository. (#17)
+
+## 0.1.2 - 2026-01-06
+
+See the [v0.1.2 GitHub release](https://github.com/enginehq-labs/enginejs/releases/tag/v0.1.2).
+
+## 0.1.1 - 2026-01-06
+
+See the [v0.1.1 GitHub release](https://github.com/enginehq-labs/enginejs/releases/tag/v0.1.1).
+
+## 0.1.0 - 2026-01-06
+
+See the [v0.1.0 GitHub release](https://github.com/enginehq-labs/enginejs/releases/tag/v0.1.0).
