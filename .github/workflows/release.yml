@@ -1,9 +1,10 @@
 name: Release
 
-# Publishes the four packages to npm and creates the GitHub release when a
+# Stages the four packages on npm and creates a draft GitHub release when a
 # version tag (for example v0.2.0) is pushed. npm trusted publishing (OIDC)
-# authenticates the publish, so the workflow uses no npm token and no OTP.
-# RELEASING.md gives the full procedure and the one-time npm setup.
+# authenticates the stage step, so the workflow uses no npm token and no OTP.
+# A staged version is not public until a maintainer approves it on npm with
+# 2FA. RELEASING.md gives the full procedure and the one-time npm setup.
 
 on:
   push:
@@ -39,9 +40,9 @@ jobs:
           # Do not use a dependency cache in a release build.
           package-manager-cache: false
 
-      # Trusted publishing needs npm 11.5.1 or later. Node.js 22 ships npm 10.
+      # Staged publishing needs npm 11.15.0 or later. Node.js 22 ships npm 10.
       - name: Update npm
-        run: npm install -g npm@^11.5.1
+        run: npm install -g npm@^11.15.0
 
       - name: Check the tag
         shell: bash
@@ -109,21 +110,32 @@ jobs:
             exit 1
           fi
 
-      # Publish in dependency order. A package version that is already on npm
-      # is skipped, so a re-run continues after a partial publish.
-      - name: Publish to npm
+      # Stage the packages in dependency order. The trusted publisher allows
+      # only "npm stage publish", so nothing goes live without approval. A
+      # version that is already public on npm is skipped.
+      - name: Stage on npm
         shell: bash
         run: |
           set -euo pipefail
-          for pkg in @enginehq/core @enginehq/auth @enginehq/express enginehq; do
+          for dir in core auth express enginehq; do
+            pkg=$(node -p "require('./$dir/package.json').name")
             if npm view "$pkg@$VERSION" version >/dev/null 2>&1; then
               echo "$pkg@$VERSION is already on npm. Skip."
               continue
             fi
-            npm publish -w "$pkg" --access public --provenance
+            (cd "$dir" && npm stage publish --access public --provenance)
           done
+          {
+            echo "### Staged on npm"
+            echo
+            echo "Approve each package on npmjs.com (Staged Packages) to make $VERSION public:"
+            echo
+            for pkg in @enginehq/core @enginehq/auth @enginehq/express enginehq; do echo "- \`$pkg@$VERSION\`"; done
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Create the GitHub release
+      # The release is a draft, because the npm versions are not public until
+      # approval. Publish the draft after the approval on npm.
+      - name: Create the draft GitHub release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -133,7 +145,7 @@ jobs:
             echo "The release $GITHUB_REF_NAME exists. Skip."
             exit 0
           fi
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file release-notes.md --verify-tag
+          gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --notes-file release-notes.md --verify-tag
 
       - name: Upload the release check log
         if: always()
