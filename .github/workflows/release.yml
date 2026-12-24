@@ -1,0 +1,144 @@
+name: Release
+
+# Publishes the four packages to npm and creates the GitHub release when a
+# version tag (for example v0.2.0) is pushed. npm trusted publishing (OIDC)
+# authenticates the publish, so the workflow uses no npm token and no OTP.
+# RELEASING.md gives the full procedure and the one-time npm setup.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write # gh release create
+  id-token: write # npm trusted publishing (OIDC)
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      ENGINEJS_DOCKER_PULL: '1'
+      ENGINEJS_DOCKER_PULL_TIMEOUT_MS: '180000'
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+          # Do not use a dependency cache in a release build.
+          package-manager-cache: false
+
+      # Trusted publishing needs npm 11.5.1 or later. Node.js 22 ships npm 10.
+      - name: Update npm
+        run: npm install -g npm@^11.5.1
+
+      - name: Check the tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+          # The tagged commit must be on main.
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tag $GITHUB_REF_NAME is not on main."
+            exit 1
+          fi
+
+          # The tag must agree with every package version and internal pin.
+          VERSION="$VERSION" node -e '
+          const fs = require("node:fs");
+          const v = process.env.VERSION;
+          const names = ["@enginehq/core", "@enginehq/auth", "@enginehq/express", "enginehq"];
+          let bad = 0;
+          for (const f of ["package.json", "core/package.json", "auth/package.json", "express/package.json", "enginehq/package.json"]) {
+            const p = JSON.parse(fs.readFileSync(f, "utf8"));
+            if (p.version !== v) { console.log(`::error::${f} has version ${p.version}, not ${v}.`); bad = 1; }
+            for (const n of names) {
+              const d = p.dependencies?.[n];
+              if (d && d !== v) { console.log(`::error::${f} pins ${n} to ${d}, not ${v}.`); bad = 1; }
+            }
+          }
+          process.exit(bad);'
+
+          # The changelog must have a section for the version.
+          awk -v v="$VERSION" 'index($0, "## " v " ") == 1 {f=1; next} /^## /{f=0} f' CHANGELOG.md > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "::error::CHANGELOG.md has no '## $VERSION - YYYY-MM-DD' section."
+            exit 1
+          fi
+
+      - name: Install
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Pre-pull Postgres image
+        run: docker pull postgres:16-alpine
+
+      # release:check runs the unit tests, the integration tests and the
+      # npm pack dry-runs.
+      - name: Release check
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run release:check 2>&1 | tee release-check.log
+
+      - name: Assert no silent skips
+        shell: bash
+        run: |
+          if grep -q '# SKIP' release-check.log; then
+            echo "::error::Tests were skipped. The release needs the full suite."
+            grep '# SKIP' release-check.log
+            exit 1
+          fi
+
+      # Publish in dependency order. A package version that is already on npm
+      # is skipped, so a re-run continues after a partial publish.
+      - name: Publish to npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          for pkg in @enginehq/core @enginehq/auth @enginehq/express enginehq; do
+            if npm view "$pkg@$VERSION" version >/dev/null 2>&1; then
+              echo "$pkg@$VERSION is already on npm. Skip."
+              continue
+            fi
+            npm publish -w "$pkg" --access public --provenance
+          done
+
+      - name: Create the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "The release $GITHUB_REF_NAME exists. Skip."
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file release-notes.md --verify-tag
+
+      - name: Upload the release check log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-check-log
+          path: release-check.log
+          if-no-files-found: ignore
