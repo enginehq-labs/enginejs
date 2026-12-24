@@ -13,7 +13,7 @@ with npm trusted publishing. Trusted publishing uses an OIDC token from GitHub
 Actions, so the workflow needs no npm token and no one-time password (OTP).
 
 The workflow uses staged publishing. A staged version is not public. A maintainer
-must approve each staged version on npm with 2FA. Thus a bad tag or a changed
+must approve each staged version on npm with 2FA. Thus a bad merge or a changed
 workflow cannot make a version public without the approval.
 
 Do these steps one time for each of the four packages:
@@ -114,37 +114,37 @@ The `enginehq` tarball must also contain `bin/`.
 1. Commit the changes on a branch with the message `chore: release vX.Y.Z`.
 2. Open a pull request to `main`.
 3. Wait until CI passes, then merge the pull request.
-4. Wait until CI passes on `main`.
 
-### 5. Push the tag
+The merge starts the release. You do not push a tag.
 
-Push the tag on the merge commit on `main`. The tag starts the `Release` workflow.
+### 5. Let the `Release` workflow run
 
-```bash
-git checkout main
-git pull
-git tag -a vX.Y.Z -m "vX.Y.Z"
-git push origin vX.Y.Z
-```
+The `Release` workflow runs on each push to `main`. It reads the version from the
+root `package.json`. If the GitHub release `vX.Y.Z` exists (draft or public), the
+workflow stops and does nothing. Thus a commit that does not change the version
+does not start a release.
 
-The `Release` workflow does these steps:
+For a new version, the workflow does these steps:
 
-1. It makes sure that the tagged commit is on `main`.
-2. It makes sure that each package has version `X.Y.Z` and pins the other EngineJS
+1. It makes sure that each package has version `X.Y.Z` and pins the other EngineJS
    packages to `X.Y.Z`.
-3. It makes sure that `CHANGELOG.md` has a `X.Y.Z - YYYY-MM-DD` section.
-4. It runs `npm ci`, the build, the typecheck and `npm run release:check`. A
+2. It makes sure that `CHANGELOG.md` has a `X.Y.Z - YYYY-MM-DD` section.
+3. It runs `npm ci`, the build, the typecheck and `npm run release:check`. A
    skipped test stops the release.
+4. It creates the annotated tag `vX.Y.Z` on the merge commit and pushes it.
 5. It stages `@enginehq/core`, `@enginehq/auth`, `@enginehq/express` and
    `enginehq` on npm in that order, with provenance. It skips a version that is
    already public on npm.
 6. It creates a draft GitHub release `vX.Y.Z`. The notes are the `X.Y.Z` section
    of `CHANGELOG.md`.
 
+The run summary lists the staged versions. You can also start the workflow on
+`main` from the **Actions** tab (**Run workflow**).
+
 ### 6. Approve the staged versions on npm
 
-Make sure that the `Release` workflow run passed. Then approve the four staged
-versions. The versions are not public until you approve them.
+Make sure that the `Release` workflow run on the merge commit passed. Then approve
+the four staged versions. The versions are not public until you approve them.
 
 On npmjs.com:
 
@@ -189,9 +189,22 @@ You can also open the release on GitHub, select **Edit**, then select
 
 2. Make sure that the GitHub release `vX.Y.Z` is public and has the changelog notes.
 
-If a step of the workflow fails, find the cause and fix it. Reject any version that
-the failed run staged. Then re-run the failed workflow run. The stage step skips the
-packages that are already public on npm.
+### If the workflow fails
+
+1. Read the log of the failed step and fix the cause.
+2. Reject on npm each version that the failed run staged.
+3. Re-run the failed workflow run from the **Actions** tab.
+
+A re-run uses the same commit. It keeps a tag that the failed run created. It skips
+the packages that are already public on npm.
+
+If the fix needs a new commit, the tag `vX.Y.Z` can be on the old commit. Then the
+workflow stops with an error. Delete the tag on GitHub, then run the workflow on
+`main` again:
+
+```bash
+git push origin --delete vX.Y.Z
+```
 
 ## Manual publish (fallback)
 
@@ -207,8 +220,9 @@ npm publish -w @enginehq/express --otp=<OTP>
 npm publish -w enginehq --otp=<OTP>
 ```
 
-Then push the tag as step 5 shows. The workflow skips the packages that are already
-on npm and creates the draft GitHub release. Then do step 7.
+Then run the `Release` workflow on `main` from the **Actions** tab. The workflow
+creates the tag, skips the packages that are already on npm and creates the draft
+GitHub release. Then do step 7.
 
 ## CI
 
@@ -220,5 +234,6 @@ CI sets `ENGINEJS_DOCKER_PULL=1`, so the harness can pull the image. CI fails th
 if an integration test reports `# SKIP`. A skipped test exits 0, so an environment
 without Docker gives a green result that tests nothing.
 
-`.github/workflows/release.yml` runs on each push of a `v*` tag. Steps 5 and 6 of the
-release checklist describe it.
+`.github/workflows/release.yml` runs on each push to `main`. Step 5 of the release
+checklist describes it. Do not rename the file. The npm trusted publisher
+configuration names it.
