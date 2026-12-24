@@ -1,0 +1,60 @@
+name: Publish release
+
+# Publishes a draft GitHub release when all four packages of its version are
+# public on npm. The Release workflow (release.yml) creates the draft and stages
+# the packages. A maintainer approves the staged packages on npm, maybe much
+# later. This workflow then publishes the draft and sets it as the latest
+# release. If no draft is ready, the workflow does nothing.
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write # see and publish draft releases
+
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish the draft releases that are live on npm
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          # Draft releases with a vX.Y.Z tag, lowest version first, so that the
+          # highest version is the last one marked as latest.
+          gh api "repos/$REPO/releases?per_page=100" \
+            --jq '.[] | select(.draft and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))) | "\(.id) \(.tag_name)"' \
+            | sort -k2 -V > drafts.txt
+
+          if [ ! -s drafts.txt ]; then
+            echo "No draft release. Nothing to do."
+            exit 0
+          fi
+
+          while read -r id tag; do
+            version="${tag#v}"
+            live=1
+            for pkg in @enginehq/core @enginehq/auth @enginehq/express enginehq; do
+              if ! npm view "$pkg@$version" version >/dev/null 2>&1; then
+                echo "$pkg@$version is not public on npm yet."
+                live=0
+              fi
+            done
+            if [ "$live" -ne 1 ]; then
+              echo "Keep $tag as a draft."
+              continue
+            fi
+            gh api -X PATCH "repos/$REPO/releases/$id" -F draft=false -f make_latest=true --jq '"Published \(.tag_name): \(.html_url)"'
+            echo "- Published $tag" >> "$GITHUB_STEP_SUMMARY"
+          done < drafts.txt

@@ -197,8 +197,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       # The release is a draft, because the npm versions are not public until
-      # approval. Publish the draft after the approval on npm. The draft is the
-      # last step, so a run that fails before it can be re-run.
+      # approval. The Publish release workflow (publish-release.yml) publishes
+      # the draft after the approval on npm. The draft is the last step, so a
+      # run that fails before it can be re-run.
       - name: Create the draft GitHub release
         shell: bash
         env:
