@@ -8,13 +8,49 @@ that exact version. Run every command from the repository root with Node.js 22 o
 
 ## One-time setup
 
-1. Make sure that you have access to npm and GitHub:
-   - `npm whoami`
-   - `gh auth status`
-2. Make sure that you have access to the npm organization:
-   - `npm org ls enginehq`
+The `Release` workflow (`.github/workflows/release.yml`) stages the packages on npm
+with npm trusted publishing. Trusted publishing uses an OIDC token from GitHub
+Actions, so the workflow needs no npm token and no one-time password (OTP).
 
-## Release checklist (vX.Y.Z)
+The workflow uses staged publishing. A staged version is not public. A maintainer
+must approve each staged version on npm with 2FA. Thus a bad tag or a changed
+workflow cannot make a version public without the approval.
+
+Do these steps one time for each of the four packages:
+
+1. Sign in to npmjs.com with an account that can publish the package.
+2. Open the package page, then open **Settings**.
+3. In **Trusted Publisher**, select **GitHub Actions**.
+4. Enter these values:
+
+   | Field | Value |
+   |---|---|
+   | Organization or user | `enginehq-labs` |
+   | Repository | `enginejs` |
+   | Workflow filename | `release.yml` |
+   | Environment name | (empty) |
+
+5. In **Allowed actions**, keep **Allow npm publish** and **Allow npm dist-tag**
+   clear. npm always allows `npm stage publish`. The workflow uses only
+   `npm stage publish`.
+6. Save the trusted publisher.
+
+npm does not examine these values when you save them. An incorrect value causes an
+error only at publish time.
+
+You can also add the trusted publisher with the npm CLI (npm 11.15.0 or later). The
+command needs 2FA:
+
+```bash
+for pkg in @enginehq/core @enginehq/auth @enginehq/express enginehq; do
+  npm trust github "$pkg" --file release.yml --repo enginehq-labs/enginejs --allow-stage-publish
+done
+```
+
+After the first approved release from the workflow, you can disallow token publishing. Open
+**Settings** > **Publishing access** for each package and select
+**Require two-factor authentication and disallow tokens**. Trusted publishing
+continues to work.
 
 ### 1. Prepare the changelog
 
@@ -73,48 +109,106 @@ the integration tests skip and the command still exits 0.
 Read the `npm pack --dry-run` output. Each tarball must contain `dist/`, `README.md` and `LICENSE`.
 The `enginehq` tarball must also contain `bin/`.
 
-### 4. Commit the release
+### 4. Merge the release
+
+1. Commit the changes on a branch with the message `chore: release vX.Y.Z`.
+2. Open a pull request to `main`.
+3. Wait until CI passes, then merge the pull request.
+4. Wait until CI passes on `main`.
+
+### 5. Push the tag
+
+Push the tag on the merge commit on `main`. The tag starts the `Release` workflow.
 
 ```bash
-git add CHANGELOG.md package.json package-lock.json */package.json
-git commit -m "chore: release vX.Y.Z"
-git push origin main
+git checkout main
+git pull
+git tag -a vX.Y.Z -m "vX.Y.Z"
+git push origin vX.Y.Z
 ```
 
-Wait until CI passes on `main`.
+The `Release` workflow does these steps:
 
-### 5. Publish to npm (dependency order)
+1. It makes sure that the tagged commit is on `main`.
+2. It makes sure that each package has version `X.Y.Z` and pins the other EngineJS
+   packages to `X.Y.Z`.
+3. It makes sure that `CHANGELOG.md` has a `X.Y.Z - YYYY-MM-DD` section.
+4. It runs `npm ci`, the build, the typecheck and `npm run release:check`. A
+   skipped test stops the release.
+5. It stages `@enginehq/core`, `@enginehq/auth`, `@enginehq/express` and
+   `enginehq` on npm in that order, with provenance. It skips a version that is
+   already public on npm.
+6. It creates a draft GitHub release `vX.Y.Z`. The notes are the `X.Y.Z` section
+   of `CHANGELOG.md`.
+
+### 6. Approve the staged versions on npm
+
+Make sure that the `Release` workflow run passed. Then approve the four staged
+versions. The versions are not public until you approve them.
+
+On npmjs.com:
+
+1. Open your account settings, then open the **Staged Packages** tab.
+2. Find the `X.Y.Z` versions of `@enginehq/core`, `@enginehq/auth`,
+   `@enginehq/express` and `enginehq`.
+3. Approve each version. Use this order: `@enginehq/core`, `@enginehq/auth`,
+   `@enginehq/express`, `enginehq`. npm asks for 2FA.
+
+If your account has batch actions, select **Add to batch** for each of the four
+versions. Then select **Approve (4)** and complete one 2FA challenge.
+
+You can also approve with the npm CLI (npm 11.15.0 or later). Each approval asks
+for 2FA:
 
 ```bash
+npm stage list
+npm stage approve <stage-id>
+```
+
+To stop a release, reject the staged versions on the same tab, or run
+`npm stage reject <stage-id>`.
+
+### 7. Publish the GitHub release
+
+Publish the draft release after the approval:
+
+```bash
+gh release edit vX.Y.Z --draft=false
+```
+
+You can also open the release on GitHub, select **Edit**, then select
+**Publish release**.
+
+### 8. Examine the result
+
+1. Make sure that npm shows the new version for each package:
+
+   ```bash
+   for pkg in @enginehq/core @enginehq/auth @enginehq/express enginehq; do npm view "$pkg" version; done
+   ```
+
+2. Make sure that the GitHub release `vX.Y.Z` is public and has the changelog notes.
+
+If a step of the workflow fails, find the cause and fix it. Reject any version that
+the failed run staged. Then re-run the failed workflow run. The stage step skips the
+packages that are already public on npm.
+
+## Manual publish (fallback)
+
+Use this procedure only if the `Release` workflow cannot publish. The npm account
+uses 2FA for writes. Each publish needs a new OTP.
+
+```bash
+npm ci
+npm run build
 npm publish -w @enginehq/core --otp=<OTP>
 npm publish -w @enginehq/auth --otp=<OTP>
 npm publish -w @enginehq/express --otp=<OTP>
 npm publish -w enginehq --otp=<OTP>
 ```
 
-The npm account uses 2FA for writes. Each publish needs a new one-time password (OTP).
-
-For a new package name, make sure that the name is available before you publish.
-For example, `npm view <name>` must give a 404 error.
-
-### 6. Tag and push
-
-```bash
-git tag -a vX.Y.Z -m "vX.Y.Z"
-git push origin vX.Y.Z
-```
-
-### 7. Create the GitHub release
-
-Write the `X.Y.Z` section of `CHANGELOG.md` to a file, then create the release with
-that file as the notes:
-
-```bash
-awk '/^## X\.Y\.Z /{f=1; next} /^## /{f=0} f' CHANGELOG.md > /tmp/release-notes.md
-gh release create vX.Y.Z --title "vX.Y.Z" --notes-file /tmp/release-notes.md
-```
-
-Read `/tmp/release-notes.md` before you create the release. It must not be empty.
+Then push the tag as step 5 shows. The workflow skips the packages that are already
+on npm and creates the draft GitHub release. Then do step 7.
 
 ## CI
 
@@ -126,10 +220,5 @@ CI sets `ENGINEJS_DOCKER_PULL=1`, so the harness can pull the image. CI fails th
 if an integration test reports `# SKIP`. A skipped test exits 0, so an environment
 without Docker gives a green result that tests nothing.
 
-## Publishing automation (future)
-
-To publish without an OTP prompt:
-
-- Create an npm **automation** token.
-- Configure package-level MFA to allow automation publishing. Do this for each
-  package after the first publish.
+`.github/workflows/release.yml` runs on each push of a `v*` tag. Steps 5 and 6 of the
+release checklist describe it.
