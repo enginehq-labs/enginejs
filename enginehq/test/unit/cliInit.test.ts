@@ -31,6 +31,7 @@ test('enginehq initEngineJsApp scaffolds required folders/files', () => {
     'dsl/meta/dsl.json',
     'dsl/meta/workflow_events_outbox.json',
     'dsl/meta/workflow.json',
+    'dsl/meta/workflow_scheduler_kv.json',
   ]) {
     assert.ok(fs.existsSync(path.join(appDir, p)), `missing ${p}`);
   }

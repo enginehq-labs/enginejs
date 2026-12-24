@@ -9,6 +9,45 @@ is in the "Breaking changes" list of its release.
 
 ## Unreleased
 
+### Breaking changes
+
+- The CRUD service writes the workflow event in the data transaction. The
+  `afterPersist` and `response` pipelines now run inside the transaction. An error in
+  these pipelines, or in the outbox write, rolls back the create, update or delete.
+  (#10)
+
+### Added
+
+- `WorkflowWorker` and the `workflowWorker` service. The worker runs the scheduler,
+  the replayer, the outbox retention job and the runner. Set it in
+  `workflows.worker` and `workflows.outbox.retention`. (#10)
+- The `workflow_state` field on the outbox model. The runner keeps the state of each
+  workflow for each event in it. (#10)
+- `enginehq init` scaffolds `dsl/meta/workflow_scheduler_kv.json`, and the outbox
+  model has the `workflow_state` field. The examples have both. (#10)
+- `workflowEngine.emitEvent` and `emitModelEvent` take `{ transaction }` as a second
+  argument. (#10)
+
+### Fixed
+
+- `enginehq workflows worker` runs the scheduler, the replayer and the retention job.
+  `interval` and `datetime` triggers fire, stale `processing` events go back to
+  `pending`, and the retention policy runs. (#10)
+- The runner reads the workflow `retry` field. A retry runs only the workflows that
+  are not done. A workflow that succeeded does not run again. (#10)
+- A delete writes the soft delete and the workflow event in one transaction. (#10)
+- The outbox store sets `created_at` and `updated_at` on each event. The retention job
+  and the replayer need these fields. (#10)
+
+### Upgrade
+
+- Add `"workflow_state": { "type": "jsonb" }` to
+  `dsl/meta/workflow_events_outbox.json`, then run `enginehq sync`. Without this
+  field, the runner writes a warning, and a retry runs every matched workflow again.
+- Add `dsl/meta/workflow_scheduler_kv.json` with a `key` field (string, primary,
+  length 255) and a `value` field (string). Without this model, the scheduler keeps its
+  state in memory, and a worker restart can emit an event again.
+
 ## 0.2.0 - 2026-12-24
 
 ### Breaking changes

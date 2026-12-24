@@ -196,6 +196,21 @@ ${authSection}
           status: { type: 'string', default: 'pending' },
           attempts: { type: 'int', default: 0 },
           next_run_at: { type: 'datetime' },
+          workflow_state: { type: 'jsonb' },
+        },
+        access: {},
+      },
+    },
+    force,
+  );
+
+  writeJsonIfMissing(
+    path.join(targetDir, 'dsl', 'meta', 'workflow_scheduler_kv.json'),
+    {
+      workflow_scheduler_kv: {
+        fields: {
+          key: { type: 'string', primary: true, length: 255 },
+          value: { type: 'string' },
         },
         access: {},
       },

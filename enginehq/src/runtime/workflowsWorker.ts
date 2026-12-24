@@ -47,21 +47,22 @@ export async function runWorkflowsWorker(cwd = process.cwd()): Promise<void> {
     await autoloadWorkflows({ cwd, workflowsDir: autoload.workflowsDir ?? 'workflow', registry: workflows });
   }
 
-  const runner = services.resolve<any>('workflowRunner', { scope: 'singleton' });
-  
-  console.log('[enginejs] workflow worker started');
+  // The worker runs the scheduler, the replayer, the outbox retention job and the runner (#10).
+  const worker = services.resolve<any>('workflowWorker', { scope: 'singleton' });
 
-  // Simple loop for now
-  while (true) {
-    try {
-      const { processed } = await runner.runOnce();
-      if (processed === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 5000));
-      }
-    } catch (e) {
-      console.error('[enginejs] workflow worker error', e);
-      await new Promise((resolve) => setTimeout(resolve, 10000));
-    }
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+
+  console.log('[enginejs] workflow worker started');
+  try {
+    await worker.run(controller.signal);
+  } finally {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+    await services.resolve<any>('db', { scope: 'singleton' }).close();
+    console.log('[enginejs] workflow worker stopped');
   }
 }
 

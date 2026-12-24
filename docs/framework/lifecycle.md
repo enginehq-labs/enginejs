@@ -32,6 +32,7 @@ The following core services are registered during `createEngine()`:
 - `workflowSchedulerStore`, `workflowScheduler`: The store and the scheduler for `interval` and `datetime` triggers.
 - `workflowReplayer`: Returns stale `processing` events to `pending`.
 - `workflowOutboxMaintenance`: Applies the outbox retention policy.
+- `workflowWorker`: Runs the scheduler, the replayer, the retention job and the runner in a loop. `enginehq workflows worker` uses it.
 - `workflowRegistryLoader`: Registered only when workflows are enabled with `registry: "db"`.
 
 The `dsl`, `db`, `orm` and `models` services throw an error until `engine.init()` has run.

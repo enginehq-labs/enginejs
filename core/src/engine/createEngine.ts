@@ -24,6 +24,7 @@ import { InMemoryWorkflowSchedulerStore, SequelizeWorkflowSchedulerStore } from 
 import { WorkflowReplayer } from '../workflows/replayer.js';
 import { MigrationRunner } from '../migrations/runner.js';
 import { WorkflowOutboxMaintenance } from '../workflows/maintenance.js';
+import { WorkflowWorker } from '../workflows/worker.js';
 import { CrudService } from '../crud/service.js';
 import { normalizeWorkflowsConfig, SequelizeWorkflowRegistryLoader } from '../workflows/registryDb.js';
 import { LogManager } from '../observability/logManager.js';
@@ -129,6 +130,21 @@ export function createEngine(config: EngineConfig): EngineRuntime {
     if (!outboxModel) throw new Error('Missing workflow_events_outbox model (enable DSL meta model)');
     const logger = services.resolve<any>('logger', { scope: 'singleton' });
     return new WorkflowOutboxMaintenance({ outboxModel, logger });
+  });
+  services.register('workflowWorker', 'singleton', () => {
+    const logger = services.resolve<any>('logger', { scope: 'singleton' });
+    const w = (config.workflows as any)?.worker ?? {};
+    const retention = (config.workflows as any)?.outbox?.retention;
+    return new WorkflowWorker(
+      {
+        runner: services.resolve<any>('workflowRunner', { scope: 'singleton' }),
+        scheduler: services.resolve<any>('workflowScheduler', { scope: 'singleton' }),
+        replayer: services.resolve<any>('workflowReplayer', { scope: 'singleton' }),
+        maintenance: services.resolve<any>('workflowOutboxMaintenance', { scope: 'singleton' }),
+        logger,
+      },
+      { ...w, ...(retention ? { retention } : {}) },
+    );
   });
   services.register('crudService', 'singleton', () => new CrudService({ services }));
   if (wfCfg.enabled && wfCfg.registry === 'db') {
