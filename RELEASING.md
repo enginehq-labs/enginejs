@@ -168,16 +168,25 @@ npm stage approve <stage-id>
 To stop a release, reject the staged versions on the same tab, or run
 `npm stage reject <stage-id>`.
 
-### 7. Publish the GitHub release
+### 7. Let the `Publish release` workflow publish the GitHub release
 
-Publish the draft release after the approval:
+The `Publish release` workflow (`.github/workflows/publish-release.yml`) runs every
+30 minutes. It finds each draft release with a `vX.Y.Z` tag. When all four packages
+of that version are public on npm, it publishes the draft and sets it as the latest
+release. Thus the release becomes public at most 30 minutes after your approval.
+
+To publish the release immediately, start the workflow from the **Actions** tab
+(**Run workflow**).
+
+If the workflow does not run, publish the draft release manually:
 
 ```bash
-gh release edit vX.Y.Z --draft=false
+gh release edit vX.Y.Z --draft=false --latest
 ```
 
-You can also open the release on GitHub, select **Edit**, then select
-**Publish release**.
+GitHub disables a scheduled workflow after 60 days without activity in a public
+repository. If GitHub disabled the `Publish release` workflow, enable it again on
+the **Actions** tab.
 
 ### 8. Examine the result
 
@@ -222,7 +231,7 @@ npm publish -w enginehq --otp=<OTP>
 
 Then run the `Release` workflow on `main` from the **Actions** tab. The workflow
 creates the tag, skips the packages that are already on npm and creates the draft
-GitHub release. Then do step 7.
+GitHub release. Step 7 then publishes the release.
 
 ## CI
 
@@ -237,3 +246,6 @@ without Docker gives a green result that tests nothing.
 `.github/workflows/release.yml` runs on each push to `main`. Step 5 of the release
 checklist describes it. Do not rename the file. The npm trusted publisher
 configuration names it.
+
+`.github/workflows/publish-release.yml` runs every 30 minutes and on a manual run.
+Step 7 of the release checklist describes it.
