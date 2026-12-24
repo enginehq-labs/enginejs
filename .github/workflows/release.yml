@@ -1,30 +1,76 @@
 name: Release
 
-# Stages the four packages on npm and creates a draft GitHub release when a
-# version tag (for example v0.2.0) is pushed. npm trusted publishing (OIDC)
-# authenticates the stage step, so the workflow uses no npm token and no OTP.
-# A staged version is not public until a maintainer approves it on npm with
-# 2FA. RELEASING.md gives the full procedure and the one-time npm setup.
+# Releases a new version when a commit on main has a package version that has no
+# GitHub release yet. Thus a merged version-bump PR starts the release. A commit
+# that does not change the version does nothing.
+#
+# The release job creates the tag vX.Y.Z, stages the four packages on npm and
+# creates a draft GitHub release. npm trusted publishing (OIDC) authenticates the
+# stage step, so the workflow uses no npm token and no OTP. A staged version is
+# not public until a maintainer approves it on npm with 2FA.
+#
+# The npm trusted publisher configuration names this file (release.yml). Do not
+# rename it. RELEASING.md gives the full procedure and the one-time npm setup.
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
-  contents: write # gh release create
-  id-token: write # npm trusted publishing (OIDC)
+  contents: read
 
+# One release run at a time. A queued run waits for the active run to finish.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # only a token with write access can see a draft release
+    outputs:
+      version: ${{ steps.detect.outputs.version }}
+      release: ${{ steps.detect.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Find the version and the release state
+        id: detect
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Run the Release workflow only on main."
+            exit 1
+          fi
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          # gh release view also finds a draft release.
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "The release v$VERSION exists. Nothing to release."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "The release v$VERSION does not exist. Start the release."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
   release:
+    needs: detect
+    if: needs.detect.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
+    permissions:
+      contents: write # push the tag, create the release
+      id-token: write # npm trusted publishing (OIDC)
+
     env:
+      VERSION: ${{ needs.detect.outputs.version }}
       ENGINEJS_DOCKER_PULL: '1'
       ENGINEJS_DOCKER_PULL_TIMEOUT_MS: '180000'
 
@@ -44,22 +90,14 @@ jobs:
       - name: Update npm
         run: npm install -g npm@^11.15.0
 
-      - name: Check the tag
+      - name: Check the version
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-          # The tagged commit must be on main.
-          git fetch origin main
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::The tag $GITHUB_REF_NAME is not on main."
-            exit 1
-          fi
-
-          # The tag must agree with every package version and internal pin.
-          VERSION="$VERSION" node -e '
+          # Every package must have the version and pin the other EngineJS
+          # packages to it.
+          node -e '
           const fs = require("node:fs");
           const v = process.env.VERSION;
           const names = ["@enginehq/core", "@enginehq/auth", "@enginehq/express", "enginehq"];
@@ -79,6 +117,16 @@ jobs:
           if ! grep -q '[^[:space:]]' release-notes.md; then
             echo "::error::CHANGELOG.md has no '## $VERSION - YYYY-MM-DD' section."
             exit 1
+          fi
+
+          # An existing tag must point to this commit. This is true when a
+          # failed run is re-run. Otherwise stop, so that the release does not
+          # use code that differs from the tag.
+          if TAG_SHA=$(git rev-parse -q --verify "refs/tags/v$VERSION^{commit}"); then
+            if [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+              echo "::error::The tag v$VERSION exists on $TAG_SHA, not on $GITHUB_SHA. RELEASING.md tells how to recover."
+              exit 1
+            fi
           fi
 
       - name: Install
@@ -110,6 +158,21 @@ jobs:
             exit 1
           fi
 
+      # A tag that GITHUB_TOKEN pushes does not start other workflows. This job
+      # does all the release steps, so that is correct.
+      - name: Create the tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "The tag v$VERSION exists on this commit. Skip."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "v$VERSION" -m "v$VERSION" "$GITHUB_SHA"
+          git push origin "refs/tags/v$VERSION"
+
       # Stage the packages in dependency order. The trusted publisher allows
       # only "npm stage publish", so nothing goes live without approval. A
       # version that is already public on npm is skipped.
@@ -134,18 +197,19 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       # The release is a draft, because the npm versions are not public until
-      # approval. Publish the draft after the approval on npm.
+      # approval. Publish the draft after the approval on npm. The draft is the
+      # last step, so a run that fails before it can be re-run.
       - name: Create the draft GitHub release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "The release $GITHUB_REF_NAME exists. Skip."
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "The release v$VERSION exists. Skip."
             exit 0
           fi
-          gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --notes-file release-notes.md --verify-tag
+          gh release create "v$VERSION" --draft --title "v$VERSION" --notes-file release-notes.md --verify-tag
 
       - name: Upload the release check log
         if: always()
