@@ -9,7 +9,7 @@ is in the "Breaking changes" list of its release.
 
 ## Unreleased
 
-Changes on `main` after v0.1.2.
+## 0.2.0 - 2026-12-24
 
 ### Breaking changes
 
@@ -44,6 +44,8 @@ Changes on `main` after v0.1.2.
 - Built-in auth routes (`auth.local`): `POST /register`, `/login`, `/refresh`,
   `/logout` and `GET /me` under `<basePath>/auth`.
 - The runtime sets a JWT `actorResolver` when `auth.jwt.accessSecret` has a value.
+- An app can set `resolveActor` in `enginejs.config.ts`. It replaces the JWT actor
+  resolver. (#7)
 - `hashPassword` and `verifyPasswordHash` (PBKDF2-SHA256) in `@enginehq/auth`.
 - `hashPassword` pipeline op, so CRUD writes hash passwords. (#7)
 - `enginehq init --auth` scaffolds a user model, the `auth.local` config and

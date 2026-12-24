@@ -1,6 +1,6 @@
 {
   "name": "@enginehq/auth",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "type": "module",
   "license": "MIT",
   "files": [
@@ -21,7 +21,7 @@
     }
   },
   "dependencies": {
-    "@enginehq/core": "0.1.2"
+    "@enginehq/core": "0.2.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
