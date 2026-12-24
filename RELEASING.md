@@ -26,7 +26,9 @@ Do these steps one time for each of the four packages:
    | Workflow filename | `release.yml` |
    | Environment name | (empty) |
 
-5. Save the trusted publisher.
+5. In **Allowed actions**, select **Allow npm publish**. Do not select
+   **Allow npm dist-tag**. The workflow uses only `npm publish`.
+6. Save the trusted publisher.
 
 npm does not examine these values when you save them. An incorrect value causes an
 error only at publish time.
