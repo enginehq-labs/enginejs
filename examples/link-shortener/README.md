@@ -57,6 +57,28 @@ A complete example of a link shortener application built with EngineJS. This pro
     ```
     This processes background tasks like click aggregation.
 
+    The worker also runs the scheduler for `interval` and `datetime` triggers, returns
+    stuck events to `pending`, and archives old outbox events. Press Ctrl+C to stop it.
+
+### Worker Settings
+
+`enginejs.config.ts` sets the worker in `workflows.worker` and the outbox retention in
+`workflows.outbox.retention`:
+
+| Setting | Value in this example | Purpose |
+|---|---|---|
+| `pollIntervalMs` | 2000 | The wait after a cycle that found no event |
+| `schedulerIntervalMs` | 60000 | The time between two scheduler runs |
+| `replayIntervalMs` | 60000 | The time between two checks for stuck events |
+| `staleMs` | 300000 | The time after which a `processing` event is stuck |
+| `maintenanceIntervalMs` | 3600000 | The time between two retention runs |
+| `outbox.retention` | `archive`, 30 days | Archives `done` and `failed` events after 30 days |
+
+The `aggregate-clicks` workflow has no `retry` field, so it uses the defaults: 5
+attempts, with a backoff from 1000 ms to 60000 ms. A retry runs only the workflows that
+are not done. The runner keeps this state in the `workflow_state` field of
+`dsl/meta/workflow_events_outbox.json`.
+
 ## Usage API
 
 Generic CRUD is mounted at `/api/crud`, not at `/api`.

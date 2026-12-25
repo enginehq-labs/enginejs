@@ -38,6 +38,8 @@ is in the "Breaking changes" list of its release.
 - A delete writes the soft delete and the workflow event in one transaction. (#10)
 - The outbox store sets `created_at` and `updated_at` on each event. The retention job
   and the replayer need these fields. (#10)
+- `enginehq workflows worker` sends `SIGINT` and `SIGTERM` to the worker process, so a
+  process manager can stop the worker cleanly. (#10)
 
 ### Upgrade
 

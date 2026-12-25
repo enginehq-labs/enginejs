@@ -44,6 +44,18 @@ export default {
         }
       }
     },
-    workflows: { enabled: true },
+    workflows: {
+      enabled: true,
+      // Settings for `enginehq workflows worker`. Each interval is in ms.
+      worker: {
+        pollIntervalMs: 2000,
+        schedulerIntervalMs: 60_000,
+        replayIntervalMs: 60_000,
+        staleMs: 5 * 60_000,
+        maintenanceIntervalMs: 60 * 60_000,
+      },
+      // Archive done and failed outbox events after 30 days.
+      outbox: { retention: { mode: 'archive', days: 30 } },
+    },
   } satisfies EngineConfig,
 } as const;
