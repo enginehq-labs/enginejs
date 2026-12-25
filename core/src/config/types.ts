@@ -6,6 +6,26 @@ export type WorkflowsConfig = {
   registry?: 'fs' | 'db';
   strict?: boolean;
   db?: { modelKey?: string };
+  /**
+   * Settings for `enginehq workflows worker`. Each interval is in ms.
+   * Set an interval to 0 to stop that job.
+   */
+  worker?: {
+    /** The wait after a cycle that claimed no event. Default 5000. */
+    pollIntervalMs?: number;
+    /** The time between two scheduler runs (`interval` and `datetime` triggers). Default 60000. */
+    schedulerIntervalMs?: number;
+    /** The time between two replayer runs. Default 60000. */
+    replayIntervalMs?: number;
+    /** The replayer returns a `processing` event to `pending` after this time. Default 300000. */
+    staleMs?: number;
+    /** The time between two outbox retention runs. Default 3600000. */
+    maintenanceIntervalMs?: number;
+  };
+  /** The outbox retention policy. The worker applies it. */
+  outbox?: {
+    retention?: { mode?: 'none' | 'archive' | 'delete'; days?: number; batchLimit?: number };
+  };
 };
 
 export type LoggingConfig = {

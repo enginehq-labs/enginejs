@@ -204,11 +204,13 @@ async function addFkAutoNames({
   dsl,
   modelKey,
   rows,
+  transaction,
 }: {
   orm: OrmInitResult;
   dsl: DslRoot;
   modelKey: string;
   rows: Array<Record<string, any>>;
+  transaction?: any;
 }) {
   const spec = dsl[modelKey];
   if (!isDslModelSpec(spec)) return;
@@ -238,6 +240,7 @@ async function addFkAutoNames({
       where,
       attributes: [target.sourceid, 'auto_name'],
       raw: true,
+      ...(transaction ? { transaction } : {}),
     })) as Array<Record<string, any>>;
     const map = new Map<any, string | null>();
     for (const r of found) map.set(r[target.sourceid], r.auto_name ?? null);
@@ -693,27 +696,33 @@ export class CrudService {
     registry.register(slug, spec);
   }
 
-  private async emitWorkflow(args: { modelKey: string; action: 'create' | 'update' | 'delete'; before: any; after: any; actor?: any; origin?: string | undefined; originChain?: string[] | undefined; parentEventId?: string | number | undefined }) {
-    // Runs at every persist completion (create/update/delete, ACL and bypass paths).
-    this.syncWorkflowRegistryFromRow({ modelKey: args.modelKey, before: args.before, after: args.after });
-
+  /**
+   * Writes the workflow event for a data change to the outbox.
+   * Call it inside the transaction of the data change and give that transaction.
+   * The event and the data change then commit together or roll back together (#10).
+   * Call `syncWorkflowRegistryFromRow` after the commit.
+   */
+  private async emitWorkflow(args: { modelKey: string; action: 'create' | 'update' | 'delete'; before: any; after: any; actor?: any; origin?: string | undefined; originChain?: string[] | undefined; parentEventId?: string | number | undefined; transaction: any }) {
     if (!this.deps.services.has('workflowEngine')) return;
     const config = this.getConfig();
     if (!config.workflows?.enabled) return;
 
     const engine = this.deps.services.resolve<WorkflowEngine>('workflowEngine', { scope: 'singleton' });
     const changedFields = args.action !== 'delete' ? computeChangedFields(args.before, args.after) : [];
-    await engine.emitModelEvent({
-      model: args.modelKey,
-      action: args.action,
-      before: args.before,
-      after: args.after,
-      actor: args.actor,
-      origin: args.origin || 'http',
-      ...(args.originChain ? { originChain: args.originChain } : {}),
-      ...(args.parentEventId != null ? { parentEventId: args.parentEventId } : {}),
-      changedFields,
-    });
+    await engine.emitModelEvent(
+      {
+        model: args.modelKey,
+        action: args.action,
+        before: args.before,
+        after: args.after,
+        actor: args.actor,
+        origin: args.origin || 'http',
+        ...(args.originChain ? { originChain: args.originChain } : {}),
+        ...(args.parentEventId != null ? { parentEventId: args.parentEventId } : {}),
+        changedFields,
+      },
+      { transaction: args.transaction },
+    );
   }
 
   async list(args: CrudCtx & { modelKey: string; query?: CrudListQuery; options?: CrudCallOptions }): Promise<CrudListResult> {
@@ -1013,39 +1022,41 @@ export class CrudService {
           where: writeScope.where,
           transaction: t,
         });
-      });
 
-      if (runPipelines) {
-        row = this.pipelines.runPhase({
-          dsl,
-          registrySpec: registry?.get?.(args.modelKey),
-          action: 'create',
-          phase: 'afterPersist',
-          modelKey: args.modelKey,
-          actor: args.actor,
-          input: row,
-          services,
-        }).output;
-
-        const runResponsePipeline = args.options?.runResponsePipeline !== false;
-        if (runResponsePipeline) {
+        if (runPipelines) {
           row = this.pipelines.runPhase({
             dsl,
             registrySpec: registry?.get?.(args.modelKey),
             action: 'create',
-            phase: 'response',
+            phase: 'afterPersist',
             modelKey: args.modelKey,
             actor: args.actor,
             input: row,
             services,
           }).output;
+
+          const runResponsePipeline = args.options?.runResponsePipeline !== false;
+          if (runResponsePipeline) {
+            row = this.pipelines.runPhase({
+              dsl,
+              registrySpec: registry?.get?.(args.modelKey),
+              action: 'create',
+              phase: 'response',
+              modelKey: args.modelKey,
+              actor: args.actor,
+              input: row,
+              services,
+            }).output;
+          }
         }
-      }
 
-      await addFkAutoNames({ orm, dsl, modelKey: args.modelKey, rows: [row as any] });
-      row = pruneRowToDsl(spec, row as any);
+        await addFkAutoNames({ orm, dsl, modelKey: args.modelKey, rows: [row as any], transaction: t });
+        row = pruneRowToDsl(spec, row as any);
 
-      await this.emitWorkflow({ modelKey: args.modelKey, action: 'create', before: null, after: row, actor: args.actor, origin: args.origin, originChain: args.originChain, parentEventId: args.parentEventId });
+        // The event is part of the data transaction (#10).
+        await this.emitWorkflow({ modelKey: args.modelKey, action: 'create', before: null, after: row, actor: args.actor, origin: args.origin, originChain: args.originChain, parentEventId: args.parentEventId, transaction: t });
+      });
+      this.syncWorkflowRegistryFromRow({ modelKey: args.modelKey, before: null, after: row });
 
       return acl.pruneRead(row);
     }
@@ -1107,34 +1118,36 @@ export class CrudService {
         joinPayloads,
         transaction: t,
       });
-    });
-    if (runPipelines) {
-      row = this.pipelines.runPhase({
-        dsl,
-        registrySpec: registry?.get?.(args.modelKey),
-        action: 'create',
-        phase: 'afterPersist',
-        modelKey: args.modelKey,
-        actor: args.actor,
-        input: row,
-        services,
-      }).output;
-
-      if (args.options?.runResponsePipeline !== false) {
+      if (runPipelines) {
         row = this.pipelines.runPhase({
           dsl,
           registrySpec: registry?.get?.(args.modelKey),
           action: 'create',
-          phase: 'response',
+          phase: 'afterPersist',
           modelKey: args.modelKey,
           actor: args.actor,
           input: row,
           services,
         }).output;
+
+        if (args.options?.runResponsePipeline !== false) {
+          row = this.pipelines.runPhase({
+            dsl,
+            registrySpec: registry?.get?.(args.modelKey),
+            action: 'create',
+            phase: 'response',
+            modelKey: args.modelKey,
+            actor: args.actor,
+            input: row,
+            services,
+          }).output;
+        }
       }
-    }
-    await addFkAutoNames({ orm, dsl, modelKey: args.modelKey, rows: [row as any] });
-    await this.emitWorkflow({ modelKey: args.modelKey, action: 'create', before: null, after: row, actor: args.actor, origin: args.origin, originChain: args.originChain, parentEventId: args.parentEventId });
+      await addFkAutoNames({ orm, dsl, modelKey: args.modelKey, rows: [row as any], transaction: t });
+      // The event is part of the data transaction (#10).
+      await this.emitWorkflow({ modelKey: args.modelKey, action: 'create', before: null, after: row, actor: args.actor, origin: args.origin, originChain: args.originChain, parentEventId: args.parentEventId, transaction: t });
+    });
+    this.syncWorkflowRegistryFromRow({ modelKey: args.modelKey, before: null, after: row });
     return pruneRowToDsl(spec, row as any);
   }
 
@@ -1352,37 +1365,39 @@ export class CrudService {
         });
 
         await assertWriteInViaScope({ orm, model, modelKey: args.modelKey, id: args.id, where: scope.where, transaction: t });
-      });
 
-      if (runPipelines) {
-        row = this.pipelines.runPhase({
-          dsl,
-          registrySpec: registry?.get?.(args.modelKey),
-          action: 'update',
-          phase: 'afterPersist',
-          modelKey: args.modelKey,
-          actor: args.actor,
-          input: row,
-          services,
-        }).output;
-
-        const runResponsePipeline = args.options?.runResponsePipeline !== false;
-        if (runResponsePipeline) {
+        if (runPipelines) {
           row = this.pipelines.runPhase({
             dsl,
             registrySpec: registry?.get?.(args.modelKey),
             action: 'update',
-            phase: 'response',
+            phase: 'afterPersist',
             modelKey: args.modelKey,
             actor: args.actor,
             input: row,
             services,
           }).output;
-        }
-      }
 
-      await addFkAutoNames({ orm, dsl, modelKey: args.modelKey, rows: [row as any] });
-      await this.emitWorkflow({ modelKey: args.modelKey, action: 'update', before, after: row, actor: args.actor, origin: args.origin, originChain: args.originChain, parentEventId: args.parentEventId });
+          const runResponsePipeline = args.options?.runResponsePipeline !== false;
+          if (runResponsePipeline) {
+            row = this.pipelines.runPhase({
+              dsl,
+              registrySpec: registry?.get?.(args.modelKey),
+              action: 'update',
+              phase: 'response',
+              modelKey: args.modelKey,
+              actor: args.actor,
+              input: row,
+              services,
+            }).output;
+          }
+        }
+
+        await addFkAutoNames({ orm, dsl, modelKey: args.modelKey, rows: [row as any], transaction: t });
+        // The event is part of the data transaction (#10).
+        await this.emitWorkflow({ modelKey: args.modelKey, action: 'update', before, after: row, actor: args.actor, origin: args.origin, originChain: args.originChain, parentEventId: args.parentEventId, transaction: t });
+      });
+      this.syncWorkflowRegistryFromRow({ modelKey: args.modelKey, before, after: row });
       return pruneRowToDsl(spec, new AclEngine().pruneRead(row));
     }
 
@@ -1439,6 +1454,7 @@ export class CrudService {
     }
 
     payload = stripVirtualFields(spec, payload);
+    let row: any;
     await (orm.sequelize as any).transaction(async (t: any) => {
       await (existing as any).update(payload, { transaction: t });
       await applyJoinUpdates({
@@ -1449,35 +1465,37 @@ export class CrudService {
         joinPayloads,
         transaction: t,
       });
-    });
-    let row = (existing as any)?.get ? (existing as any).get({ plain: true }) : (existing as any);
-    if (runPipelines) {
-      row = this.pipelines.runPhase({
-        dsl,
-        registrySpec: registry?.get?.(args.modelKey),
-        action: 'update',
-        phase: 'afterPersist',
-        modelKey: args.modelKey,
-        actor: args.actor,
-        input: row,
-        services,
-      }).output;
-
-      if (args.options?.runResponsePipeline !== false) {
+      row = (existing as any)?.get ? (existing as any).get({ plain: true }) : (existing as any);
+      if (runPipelines) {
         row = this.pipelines.runPhase({
           dsl,
           registrySpec: registry?.get?.(args.modelKey),
           action: 'update',
-          phase: 'response',
+          phase: 'afterPersist',
           modelKey: args.modelKey,
           actor: args.actor,
           input: row,
           services,
         }).output;
+
+        if (args.options?.runResponsePipeline !== false) {
+          row = this.pipelines.runPhase({
+            dsl,
+            registrySpec: registry?.get?.(args.modelKey),
+            action: 'update',
+            phase: 'response',
+            modelKey: args.modelKey,
+            actor: args.actor,
+            input: row,
+            services,
+          }).output;
+        }
       }
-    }
-    await addFkAutoNames({ orm, dsl, modelKey: args.modelKey, rows: [row as any] });
-    await this.emitWorkflow({ modelKey: args.modelKey, action: 'update', before, after: row, actor: args.actor, origin: args.origin, originChain: args.originChain, parentEventId: args.parentEventId });
+      await addFkAutoNames({ orm, dsl, modelKey: args.modelKey, rows: [row as any], transaction: t });
+      // The event is part of the data transaction (#10).
+      await this.emitWorkflow({ modelKey: args.modelKey, action: 'update', before, after: row, actor: args.actor, origin: args.origin, originChain: args.originChain, parentEventId: args.parentEventId, transaction: t });
+    });
+    this.syncWorkflowRegistryFromRow({ modelKey: args.modelKey, before, after: row });
     return pruneRowToDsl(spec, row as any);
   }
 
@@ -1509,22 +1527,37 @@ export class CrudService {
 
       const existing = await (model as any).findOne({ where });
       if (!existing) throw new CrudNotFoundError('Not found');
-      await (existing as any).update({ deleted: true, deleted_at: new Date() });
-      const row = (existing as any)?.get ? (existing as any).get({ plain: true }) : (existing as any);
-      const out = this.runDeletePhases(args, row);
-      // The event keeps the row as stored, not the response output.
-      await this.emitWorkflow({ modelKey: args.modelKey, action: 'delete', before: row, after: null, actor: args.actor, origin: args.origin, originChain: args.originChain, parentEventId: args.parentEventId });
+      const { row, out } = await this.softDeleteWithEvent(args, existing);
+      this.syncWorkflowRegistryFromRow({ modelKey: args.modelKey, before: row, after: null });
       return pruneRowToDsl(spec, new AclEngine().pruneRead(out));
     }
 
     const where = { [pk]: args.id } as any;
     const existing = await (model as any).findOne({ where });
     if (!existing) throw new CrudNotFoundError('Not found');
-    await (existing as any).update({ deleted: true, deleted_at: new Date() });
-    const row = (existing as any)?.get ? (existing as any).get({ plain: true }) : (existing as any);
-    const out = this.runDeletePhases(args, row);
-    await this.emitWorkflow({ modelKey: args.modelKey, action: 'delete', before: row, after: null, actor: args.actor, origin: args.origin, originChain: args.originChain, parentEventId: args.parentEventId });
+    const { row, out } = await this.softDeleteWithEvent(args, existing);
+    this.syncWorkflowRegistryFromRow({ modelKey: args.modelKey, before: row, after: null });
     return pruneRowToDsl(spec, out);
+  }
+
+  /**
+   * Soft-deletes the row and writes the delete event in one transaction (#10).
+   * The event keeps the row as stored, not the response output.
+   */
+  private async softDeleteWithEvent(
+    args: CrudCtx & { modelKey: string; id: any; options?: CrudCallOptions },
+    existing: any,
+  ): Promise<{ row: any; out: any }> {
+    const orm = this.getOrm();
+    let row: any;
+    let out: any;
+    await (orm.sequelize as any).transaction(async (t: any) => {
+      await existing.update({ deleted: true, deleted_at: new Date() }, { transaction: t });
+      row = existing?.get ? existing.get({ plain: true }) : existing;
+      out = this.runDeletePhases(args, row);
+      await this.emitWorkflow({ modelKey: args.modelKey, action: 'delete', before: row, after: null, actor: args.actor, origin: args.origin, originChain: args.originChain, parentEventId: args.parentEventId, transaction: t });
+    });
+    return { row, out };
   }
 
   static toCrudError(e: unknown): CrudBadRequestError | CrudForbiddenError | CrudNotFoundError | null {

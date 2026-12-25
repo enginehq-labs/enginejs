@@ -7,7 +7,7 @@ import { AclEngine } from '../acl/engine.js';
 import { RlsEngine } from '../rls/engine.js';
 import type { ServiceRegistry } from '../services/types.js';
 import type { WorkflowRegistry } from '../services/types.js';
-import type { WorkflowOutboxEvent, WorkflowOutboxStatus } from './types.js';
+import type { WorkflowOutboxEvent, WorkflowOutboxStatus, WorkflowRunState } from './types.js';
 import type { WorkflowSpec, WorkflowStep, WorkflowValue } from './spec.js';
 import type { RlsWhere } from '../rls/where.js';
 import { rlsWhereToSequelize } from '../rls/toSequelizeWhere.js';
@@ -57,6 +57,19 @@ function safeWhere(model: ModelStatic<Model>, where: Record<string, unknown>): R
   return out;
 }
 
+function parseWorkflowState(raw: unknown): Record<string, WorkflowRunState> | undefined {
+  let v: unknown = raw;
+  if (typeof v === 'string') {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return undefined;
+    }
+  }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  return v as Record<string, WorkflowRunState>;
+}
+
 function nowIso() {
   return new Date().toISOString();
 }
@@ -64,6 +77,30 @@ function nowIso() {
 function backoffMs(attempt: number, baseDelayMs: number, maxDelayMs: number): number {
   const raw = baseDelayMs * Math.pow(2, Math.max(0, attempt - 1));
   return Math.min(maxDelayMs, Math.max(baseDelayMs, Math.floor(raw)));
+}
+
+/**
+ * Returns the retry policy for one workflow.
+ * The workflow `retry` field comes first, then the runner options, then the defaults:
+ * 5 attempts and a backoff from 1000 ms to 60000 ms.
+ * `maxAttempts` is the total number of attempts. A value of 0 or 1 gives one attempt and no retry.
+ */
+export function retryPolicy(
+  spec: Pick<WorkflowSpec, 'retry'> | undefined,
+  opts: WorkflowRunnerOptions,
+): { maxAttempts: number; baseDelayMs: number; maxDelayMs: number } {
+  const r = spec?.retry ?? {};
+  const pick = (a: unknown, b: unknown, d: number) => {
+    for (const v of [a, b]) {
+      const n = Number(v);
+      if (v != null && Number.isFinite(n) && n >= 0) return n;
+    }
+    return d;
+  };
+  const maxAttempts = Math.max(1, Math.floor(pick(r.maxAttempts, opts.maxAttempts, 5)));
+  const baseDelayMs = pick(r.baseDelayMs, opts.baseDelayMs, 1000);
+  const maxDelayMs = Math.max(baseDelayMs, pick(r.maxDelayMs, opts.maxDelayMs, 60_000));
+  return { maxAttempts, baseDelayMs, maxDelayMs };
 }
 
 function normalizeWorkflowSpec(name: string, spec: unknown): WorkflowSpec | null {
@@ -184,6 +221,8 @@ export type WorkflowRunnerOptions = {
 };
 
 export class WorkflowRunner {
+  private warnedNoStateColumn = false;
+
   constructor(
     private readonly deps: {
       sequelize: Sequelize;
@@ -230,6 +269,8 @@ export class WorkflowRunner {
       attempts: Number(row.attempts || 0),
       nextRunAt: row.next_run_at ?? row.nextRunAt ?? undefined,
     };
+    const workflowState = parseWorkflowState(row.workflow_state);
+    if (workflowState) evt.workflowState = workflowState;
     return evt;
   }
 
@@ -359,41 +400,109 @@ export class WorkflowRunner {
     throw new Error(`Unknown workflow step op: ${(step as any).op}`);
   }
 
-  private async executeEvent(evt: WorkflowOutboxEvent, opts: WorkflowRunnerOptions) {
-    const workflowNames = this.listWorkflowNames();
-    const matched: WorkflowSpec[] = [];
-    for (const name of workflowNames) {
+  /**
+   * Returns the workflows that match the event, with their registry keys.
+   * The runner keys the workflow state by the registry key, not by `spec.name`,
+   * because `spec.name` is a display name.
+   */
+  private matchWorkflows(evt: WorkflowOutboxEvent): Array<{ key: string; spec: WorkflowSpec }> {
+    const matched: Array<{ key: string; spec: WorkflowSpec }> = [];
+    for (const name of this.listWorkflowNames()) {
       const spec = this.getWorkflowSpec(name);
       if (!spec) continue;
       if (evt.originChain && evt.originChain.includes(name)) continue;
       if ((evt.action === 'create' || evt.action === 'update' || evt.action === 'delete') && evt.origin === name) continue;
       if (matchesModelTrigger(spec, evt) || matchesIntervalTrigger(spec, evt) || matchesDatetimeTrigger(spec, evt)) {
-        matched.push(spec);
+        matched.push({ key: name, spec });
       }
     }
+    return matched;
+  }
 
-    if (!matched.length) {
-      await this.setOutboxStatus(evt.id!, { status: 'done' });
-      return;
+  private async runWorkflow(wf: WorkflowSpec, evt: WorkflowOutboxEvent): Promise<void> {
+    const { actor, mode } = actorFor(wf, evt);
+    if (mode === 'system') {
+      this.deps.logger.info('[workflow] audited system actor', { workflow: wf.name, eventId: evt.id });
+    } else if (mode === 'impersonate') {
+      this.deps.logger.info('[workflow] audited impersonation', {
+        workflow: wf.name,
+        eventId: evt.id,
+        subject: wf.impersonate?.subject,
+      });
+    }
+    for (const step of wf.steps || []) {
+      await this.runStep(step, { event: evt, actor });
+    }
+  }
+
+  private hasStateColumn(): boolean {
+    return !!(this.deps.outboxModel as any).rawAttributes?.workflow_state;
+  }
+
+  private warnNoStateColumnOnce() {
+    if (this.warnedNoStateColumn) return;
+    this.warnedNoStateColumn = true;
+    this.deps.logger.warn(
+      '[workflow] workflow_events_outbox has no workflow_state field; a retry runs every matched workflow again. Add "workflow_state": { "type": "jsonb" } to the outbox model.',
+    );
+  }
+
+  /**
+   * Runs the matched workflows of one claimed event.
+   * The runner keeps the state of each workflow, so a retry runs only the workflows
+   * that are not done. Each workflow uses its own `retry` setting (#10).
+   * Returns the final event status.
+   */
+  private async executeEvent(evt: WorkflowOutboxEvent, opts: WorkflowRunnerOptions, now: Date): Promise<WorkflowOutboxStatus> {
+    const id = evt.id!;
+    const matched = this.matchWorkflows(evt);
+    const persistState = this.hasStateColumn();
+    if (matched.length && !persistState) this.warnNoStateColumnOnce();
+
+    const state: Record<string, WorkflowRunState> = persistState ? { ...(evt.workflowState ?? {}) } : {};
+
+    for (const { key: name, spec: wf } of matched) {
+      // Without the workflow_state field, every workflow shares the event attempt count.
+      const cur: WorkflowRunState = state[name] ?? { status: 'pending', attempts: persistState ? 0 : evt.attempts ?? 0 };
+      if (cur.status === 'done' || cur.status === 'failed') continue;
+      if (cur.nextRunAt && new Date(cur.nextRunAt).getTime() > now.getTime()) continue;
+
+      const policy = retryPolicy(wf, opts);
+      try {
+        await this.runWorkflow(wf, evt);
+        state[name] = { status: 'done', attempts: cur.attempts + 1 };
+      } catch (e) {
+        const attempts = cur.attempts + 1;
+        const error = String((e as any)?.message || e);
+        this.deps.logger.error('[workflow] workflow failed', { id, workflow: name, attempt: attempts, error });
+        if ((e as any)?.nonRetryable || attempts >= policy.maxAttempts) {
+          state[name] = { status: 'failed', attempts, error };
+        } else {
+          const delay = backoffMs(attempts, policy.baseDelayMs, policy.maxDelayMs);
+          state[name] = { status: 'pending', attempts, error, nextRunAt: new Date(now.getTime() + delay).toISOString() };
+        }
+      }
+      // Save after each workflow, so a crash does not run a finished workflow again.
+      if (persistState) await this.setOutboxStatus(id, { workflow_state: state, updated_at: nowIso() });
     }
 
-    for (const wf of matched) {
-      const { actor, mode } = actorFor(wf, evt);
-      if (mode === 'system') {
-        this.deps.logger.info('[workflow] audited system actor', { workflow: wf.name, eventId: evt.id });
-      } else if (mode === 'impersonate') {
-        this.deps.logger.info('[workflow] audited impersonation', {
-          workflow: wf.name,
-          eventId: evt.id,
-          subject: wf.impersonate?.subject,
-        });
-      }
-      for (const step of wf.steps || []) {
-        await this.runStep(step, { event: evt, actor });
-      }
-    }
+    const states = matched.map((m) => state[m.key]).filter((v): v is WorkflowRunState => !!v);
+    const pending = states.filter((st) => st.status === 'pending');
+    const failedNow = states.some((st) => st.status !== 'done');
+    const attempts = failedNow ? (evt.attempts ?? 0) + 1 : evt.attempts ?? 0;
 
-    await this.setOutboxStatus(evt.id!, { status: 'done' });
+    if (pending.length) {
+      // Without the workflow_state field, the next attempt runs every matched workflow again.
+      const times = pending.map((st) => st.nextRunAt).filter((v): v is string => !!v).sort();
+      await this.setOutboxStatus(id, { status: 'pending', attempts, next_run_at: times[0] ?? null });
+      return 'pending';
+    }
+    if (states.some((st) => st.status === 'failed')) {
+      await this.setOutboxStatus(id, { status: 'failed', attempts });
+      return 'failed';
+    }
+    await this.setOutboxStatus(id, { status: 'done', attempts });
+    return 'done';
   }
 
   async runOnce(opts: WorkflowRunnerOptions = {}): Promise<{ processed: number; claimed: number }> {
@@ -425,31 +534,20 @@ export class WorkflowRunner {
       const evt = await this.loadEventRow(id);
       if (!evt) continue;
 
-      const maxAttempts = opts.maxAttempts ?? 5;
-      const baseDelayMs = opts.baseDelayMs ?? 1000;
-      const maxDelayMs = opts.maxDelayMs ?? 60_000;
-
       try {
         const traceId = evt.traceId || `wf-${evt.id}`;
-        await RequestContext.run(traceId, async () => {
-          await this.executeEvent(evt, opts);
-        });
-        processed++;
+        const status = await RequestContext.run(traceId, () => this.executeEvent(evt, opts, now));
+        if (status === 'done') processed++;
       } catch (e) {
+        // An error outside a workflow, such as a database error. Retry the event with the runner defaults.
         const attempts = (evt.attempts ?? 0) + 1;
         this.deps.logger.error('[workflow] event failed', { id, error: String((e as any)?.message || e) });
-
-        if ((e as any)?.nonRetryable) {
-          await this.setOutboxStatus(id, { status: 'failed', attempts });
-          continue;
-        }
-
-        if (attempts >= maxAttempts) {
+        const policy = retryPolicy(undefined, opts);
+        if ((e as any)?.nonRetryable || attempts >= policy.maxAttempts) {
           await this.setOutboxStatus(id, { status: 'failed', attempts });
         } else {
-          const delay = backoffMs(attempts, baseDelayMs, maxDelayMs);
-          const next = new Date(now.getTime() + delay).toISOString();
-          await this.setOutboxStatus(id, { status: 'pending', attempts, next_run_at: next });
+          const delay = backoffMs(attempts, policy.baseDelayMs, policy.maxDelayMs);
+          await this.setOutboxStatus(id, { status: 'pending', attempts, next_run_at: new Date(now.getTime() + delay).toISOString() });
         }
       }
     }

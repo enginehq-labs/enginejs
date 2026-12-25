@@ -1,6 +1,6 @@
 import type { Actor } from '../actors/types.js';
 import { RequestContext } from '../observability/context.js';
-import type { WorkflowOutboxStore } from './outbox.js';
+import type { OutboxEnqueueOptions, WorkflowOutboxStore } from './outbox.js';
 import type { WorkflowEventAction, WorkflowOutboxEvent } from './types.js';
 
 function stableChangedFields(before: Record<string, unknown> | null, after: Record<string, unknown> | null): string[] {
@@ -31,7 +31,11 @@ export type EmitWorkflowEventArgs = {
 export class WorkflowEngine {
   constructor(private readonly outbox: WorkflowOutboxStore) {}
 
-  async emitEvent(args: EmitWorkflowEventArgs): Promise<{ id: string | number }> {
+  /**
+   * Writes one event to the outbox.
+   * Give `opts.transaction` to write the event in the transaction of the data change.
+   */
+  async emitEvent(args: EmitWorkflowEventArgs, opts: OutboxEnqueueOptions = {}): Promise<{ id: string | number }> {
     const actor =
       args.actor != null
         ? {
@@ -57,10 +61,10 @@ export class WorkflowEngine {
       status: 'pending',
       attempts: 0,
     };
-    return this.outbox.enqueue(evt);
+    return this.outbox.enqueue(evt, opts);
   }
 
-  async emitModelEvent(args: EmitWorkflowEventArgs): Promise<{ id: string | number }> {
-    return this.emitEvent(args);
+  async emitModelEvent(args: EmitWorkflowEventArgs, opts: OutboxEnqueueOptions = {}): Promise<{ id: string | number }> {
+    return this.emitEvent(args, opts);
   }
 }

@@ -196,6 +196,21 @@ ${authSection}
           status: { type: 'string', default: 'pending' },
           attempts: { type: 'int', default: 0 },
           next_run_at: { type: 'datetime' },
+          workflow_state: { type: 'jsonb' },
+        },
+        access: {},
+      },
+    },
+    force,
+  );
+
+  writeJsonIfMissing(
+    path.join(targetDir, 'dsl', 'meta', 'workflow_scheduler_kv.json'),
+    {
+      workflow_scheduler_kv: {
+        fields: {
+          key: { type: 'string', primary: true, length: 255 },
+          value: { type: 'string' },
         },
         access: {},
       },
@@ -407,6 +422,11 @@ function spawnWorkflowsWorker({ cwd }: { cwd: string }) {
     stdio: 'inherit',
     env: process.env,
   });
+  // A process manager sends SIGTERM to this process only. Send it to the worker, so the
+  // worker finishes its cycle and closes the database connection.
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(sig, () => child.kill(sig));
+  }
   child.on('exit', (code) => process.exit(code ?? 0));
 }
 

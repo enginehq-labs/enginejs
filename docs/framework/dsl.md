@@ -12,7 +12,7 @@ The `compileDslFromFs` function in `core/src/dsl/registry.ts` discovers, loads a
 
 Fragments load from two directories, set by `config.dsl.fragments.metaDir` and `config.dsl.fragments.modelsDir`. The `enginehq` scaffold uses:
 
-1. **`dsl/meta/*.json`**: System-level models (e.g., `dsl`, `workflow`, `workflow_events_outbox`). Only `dsl` is always required. `workflow_events_outbox` is required when workflows are enabled, and the workflow model when `workflows.registry` is `db`.
+1. **`dsl/meta/*.json`**: System-level models (e.g., `dsl`, `workflow`, `workflow_events_outbox`). Only `dsl` is always required. `workflow_events_outbox` is required when workflows are enabled, and the workflow model when `workflows.registry` is `db`. The outbox model needs a `workflow_state` field (`jsonb`) for per-workflow retries. `workflow_scheduler_kv` keeps the scheduler state.
 2. **`dsl/models/*.json`**: Application-specific business models.
 
 ### Compilation Rules

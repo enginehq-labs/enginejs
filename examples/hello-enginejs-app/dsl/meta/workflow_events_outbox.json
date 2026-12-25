@@ -46,6 +46,9 @@
       },
       "next_run_at": {
         "type": "datetime"
+      },
+      "workflow_state": {
+        "type": "jsonb"
       }
     },
     "access": {}

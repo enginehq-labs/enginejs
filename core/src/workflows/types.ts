@@ -4,6 +4,17 @@ export type WorkflowEventAction = 'create' | 'update' | 'delete' | 'interval' | 
 
 export type WorkflowOutboxStatus = 'pending' | 'processing' | 'done' | 'failed' | 'archived';
 
+/**
+ * The state of one workflow for one event.
+ * The runner keeps it in the `workflow_state` column of the outbox row.
+ */
+export type WorkflowRunState = {
+  status: 'pending' | 'done' | 'failed';
+  attempts: number;
+  nextRunAt?: string;
+  error?: string;
+};
+
 export type WorkflowOutboxEvent = {
   id?: string | number;
   model: string;
@@ -22,4 +33,5 @@ export type WorkflowOutboxEvent = {
   attempts: number;
   nextRunAt?: string;
   createdAt?: string;
+  workflowState?: Record<string, WorkflowRunState>;
 };

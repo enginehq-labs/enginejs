@@ -112,6 +112,8 @@ For `create` and `update`, the service runs the steps below. `delete` runs step 
 9. **Pruning**: Drops keys that are not DSL fields, include aliases or `*_auto_name` keys. System fields such as `deleted` stay.
 10. **Workflow Emission**: Emits an event to the `workflow_events_outbox` if workflows are enabled. Where a response phase runs, the event comes after it. The event comes before pruning for `update`, and for the bypass path of `create`.
 
+Steps 5 to 10 run in one database transaction. The data change and the outbox event commit together. An error in steps 5 to 10 rolls back the data change. The delete steps also run in one transaction.
+
 ### Internal vs External Calls
 - **External (HTTP)**: Triggered by the Express router. It always enforces ACL and RLS, and runs the pipelines of the action.
 - **Internal (Workflows/Plugins)**: Resolve the service with `engine.services.resolve('crudService', { scope: 'singleton' })`. Call options: `bypassAclRls` skips ACL and RLS, `runPipelines: false` skips all pipelines, and `runResponsePipeline: false` skips the response phase. No option skips one other phase.

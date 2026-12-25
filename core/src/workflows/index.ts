@@ -10,3 +10,4 @@ export * from './replayer.js';
 export * from './maintenance.js';
 export * from './registryDb.js';
 export * from './validate.js';
+export * from './worker.js';
