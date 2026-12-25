@@ -268,6 +268,20 @@ test('WorkflowRunner: without the workflow_state field the runner warns and stil
   assert.equal(warnings.filter((w) => w.includes('workflow_state')).length, 1, 'the runner warns one time');
 });
 
+test('WorkflowRunner: the workflow state uses the registry key, not the display name', async () => {
+  const { runner, outbox } = buildRunner({
+    specs: {
+      'send-invoice': { name: 'Send Invoice', triggers: onCreate, steps: [{ op: 'custom', name: 'a' }] },
+    },
+    steps: { a: () => {} },
+  });
+  const evt = outbox.add({ model: 'order', action: 'create', after: { id: 1 } });
+
+  await runner.runOnce();
+  assert.deepEqual(Object.keys(evt.workflow_state), ['send-invoice']);
+  assert.equal(evt.status, 'done');
+});
+
 test('retryPolicy: the workflow retry comes first, then the runner options, then the defaults', () => {
   assert.deepEqual(retryPolicy(undefined, {}), { maxAttempts: 5, baseDelayMs: 1000, maxDelayMs: 60_000 });
   assert.deepEqual(retryPolicy(undefined, { maxAttempts: 3, baseDelayMs: 10, maxDelayMs: 20 }), { maxAttempts: 3, baseDelayMs: 10, maxDelayMs: 20 });

@@ -400,15 +400,20 @@ export class WorkflowRunner {
     throw new Error(`Unknown workflow step op: ${(step as any).op}`);
   }
 
-  private matchWorkflows(evt: WorkflowOutboxEvent): WorkflowSpec[] {
-    const matched: WorkflowSpec[] = [];
+  /**
+   * Returns the workflows that match the event, with their registry keys.
+   * The runner keys the workflow state by the registry key, not by `spec.name`,
+   * because `spec.name` is a display name.
+   */
+  private matchWorkflows(evt: WorkflowOutboxEvent): Array<{ key: string; spec: WorkflowSpec }> {
+    const matched: Array<{ key: string; spec: WorkflowSpec }> = [];
     for (const name of this.listWorkflowNames()) {
       const spec = this.getWorkflowSpec(name);
       if (!spec) continue;
       if (evt.originChain && evt.originChain.includes(name)) continue;
       if ((evt.action === 'create' || evt.action === 'update' || evt.action === 'delete') && evt.origin === name) continue;
       if (matchesModelTrigger(spec, evt) || matchesIntervalTrigger(spec, evt) || matchesDatetimeTrigger(spec, evt)) {
-        matched.push(spec);
+        matched.push({ key: name, spec });
       }
     }
     return matched;
@@ -456,8 +461,7 @@ export class WorkflowRunner {
 
     const state: Record<string, WorkflowRunState> = persistState ? { ...(evt.workflowState ?? {}) } : {};
 
-    for (const wf of matched) {
-      const name = String(wf.name);
+    for (const { key: name, spec: wf } of matched) {
       // Without the workflow_state field, every workflow shares the event attempt count.
       const cur: WorkflowRunState = state[name] ?? { status: 'pending', attempts: persistState ? 0 : evt.attempts ?? 0 };
       if (cur.status === 'done' || cur.status === 'failed') continue;
@@ -482,7 +486,7 @@ export class WorkflowRunner {
       if (persistState) await this.setOutboxStatus(id, { workflow_state: state, updated_at: nowIso() });
     }
 
-    const states = matched.map((wf) => state[String(wf.name)]).filter((v): v is WorkflowRunState => !!v);
+    const states = matched.map((m) => state[m.key]).filter((v): v is WorkflowRunState => !!v);
     const pending = states.filter((st) => st.status === 'pending');
     const failedNow = states.some((st) => st.status !== 'done');
     const attempts = failedNow ? (evt.attempts ?? 0) + 1 : evt.attempts ?? 0;
