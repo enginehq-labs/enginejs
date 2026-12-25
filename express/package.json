@@ -1,6 +1,6 @@
 {
   "name": "@enginehq/express",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -22,8 +22,8 @@
     }
   },
   "dependencies": {
-    "@enginehq/auth": "0.2.0",
-    "@enginehq/core": "0.2.0",
+    "@enginehq/auth": "0.3.0",
+    "@enginehq/core": "0.3.0",
     "express": "^4.21.2"
   },
   "devDependencies": {

@@ -9,6 +9,8 @@ is in the "Breaking changes" list of its release.
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-25
+
 ### Breaking changes
 
 - The CRUD service writes the workflow event in the data transaction. The
@@ -49,6 +51,11 @@ is in the "Breaking changes" list of its release.
 - Add `dsl/meta/workflow_scheduler_kv.json` with a `key` field (string, primary,
   length 255) and a `value` field (string). Without this model, the scheduler keeps its
   state in memory, and a worker restart can emit an event again.
+- The workflow `retry.maxAttempts` field is the total number of attempts. A value of 0
+  or 1 gives one attempt and no retry.
+- The `workflows.worker` and `workflows.outbox.retention` settings are optional. The
+  default retention mode is `none`, so the worker does not delete or archive events
+  until you set a retention policy.
 
 ## 0.2.0 - 2026-12-24
 
