@@ -9,6 +9,25 @@ is in the "Breaking changes" list of its release.
 
 ## Unreleased
 
+### Breaking changes
+
+- `safeSync` compares each column of an existing table with the DSL, also on the first
+  sync with no snapshot. A DSL type that is narrower than the live column throws
+  `SafeSyncNarrowingBlockedError`. Before, safeSync skipped this column with no error.
+  If a migration widened a column, change the DSL to match the column. (#11)
+- `safeSync` blocks the removal of a `unique` or `many` index from the DSL. A change of
+  the index columns or of the column order is a removal. Before, safeSync did not
+  detect the removal. (#11)
+
+### Fixed
+
+- In a request context, each SQL statement has the `/* traceId=<id> */` comment. Before,
+  the comment did not reach the SQL. A `traceId` with characters other than
+  `A-Z`, `a-z`, `0-9`, `_`, `.` and `-`, or with more than 128 characters, gives no
+  comment. (#11)
+- `safeSync` logs a warning for a live column type that it cannot compare with the DSL.
+  Before, it skipped the column with no message. (#11)
+
 ## 0.3.0 - 2026-12-25
 
 ### Breaking changes

@@ -4,7 +4,7 @@
 EngineJS provides two complementary systems for managing database schema evolution: **Safe Sync** for automated, non-destructive DSL-driven updates, and a **Migration Runner** for explicit, imperative schema changes.
 
 ## Safe Sync
-Safe Sync is an automated tool that synchronizes the database schema with the compiled DSL. It is designed to be "safe" by only performing widening (additive) schema changes and blocking narrowing (destructive) operations that it finds by a comparison with the last DSL snapshot. With no snapshot, `allowNoSnapshot` defaults to true, so the first sync runs with no check (issue #11).
+Safe Sync is an automated tool that synchronizes the database schema with the compiled DSL. It is designed to be "safe" by only performing widening (additive) schema changes and blocking narrowing (destructive) operations. It finds narrowing changes in two ways: a comparison with the last DSL snapshot, and a comparison with the live tables. The live table comparison also runs on the first sync, when no snapshot exists.
 
 ### Widening Rules
 Safe Sync only permits changes that do not risk data loss:
@@ -17,7 +17,13 @@ Safe Sync only permits changes that do not risk data loss:
 Safe Sync uses a **DSL Snapshot** mechanism to detect and block narrowing changes:
 - **Blocked**: Removing a model or field.
 - **Blocked**: Reducing column length or narrowing types (e.g., `TEXT` -> `VARCHAR`).
-- **Not detected**: Removing an index. The snapshot comparison checks models and field types only (issue #11).
+- **Blocked**: Removing a `unique` or `many` index. A change of the index columns, or of the column order, is a removal of the old index.
+
+Safe Sync also compares each column of an existing table with the DSL, with or without a snapshot:
+- **Blocked**: A DSL type that is narrower than the live column. For example, the DSL has `string` with length 10 and the column is `TEXT`. This also applies when a migration widened the column and the DSL still has the old type. Change the DSL to match the column.
+- **Warning**: A live column type that Safe Sync cannot compare, for example `NUMERIC`. Safe Sync logs a warning and does not change the column.
+
+Safe Sync does these checks before it writes to the database. A blocked change throws `SafeSyncNarrowingBlockedError` (code 409), also in a dry run.
 
 Safe Sync also recomputes the `auto_name` column on existing rows when the `auto_name` definition of a model changes.
 

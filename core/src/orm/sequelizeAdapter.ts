@@ -53,23 +53,44 @@ function isStringType(type: unknown) {
   return String(type || '').toLowerCase() === 'string';
 }
 
-export function initSequelizeModelsFromDsl(sequelize: Sequelize, dsl: DslRoot): OrmInitResult {
-  // Add observability hooks
-  const addTraceId = (options: any) => {
+// A traceId goes into the SQL text, so it must not contain characters that can end the
+// comment or that Sequelize reads as a replacement or a bind parameter.
+const SAFE_TRACE_ID = /^[A-Za-z0-9_.-]{1,128}$/;
+const TRACE_COMMENT_INSTALLED = Symbol.for('enginejs.traceComment');
+
+/**
+ * Adds the `traceId=<id>` comment to the end of an SQL statement. The comment goes before a
+ * final semicolon. An unsafe traceId gives the statement with no change.
+ */
+function addTraceIdComment(sql: string, traceId: string | undefined): string {
+  if (!traceId || !SAFE_TRACE_ID.test(traceId)) return sql;
+  const comment = `/* traceId=${traceId} */`;
+  const trimmed = sql.trimEnd();
+  if (trimmed.endsWith(';')) return `${trimmed.slice(0, -1)} ${comment};`;
+  return `${trimmed} ${comment}`;
+}
+
+// Sequelize sends every statement through `sequelize.query`, from models and from the query
+// interface. The wrapper adds the comment when the call runs in a request context.
+function installTraceIdComment(sequelize: Sequelize) {
+  const target = sequelize as any;
+  if (target[TRACE_COMMENT_INSTALLED]) return;
+  const original = target.query.bind(sequelize);
+  target.query = (sql: unknown, ...rest: unknown[]) => {
     const traceId = RequestContext.getTraceId();
     if (traceId) {
-      options.comment = options.comment ? `${options.comment}, traceId=${traceId}` : `traceId=${traceId}`;
+      if (typeof sql === 'string') sql = addTraceIdComment(sql, traceId);
+      else if (sql && typeof sql === 'object' && typeof (sql as any).query === 'string') {
+        sql = { ...(sql as any), query: addTraceIdComment((sql as any).query, traceId) };
+      }
     }
+    return original(sql, ...rest);
   };
+  target[TRACE_COMMENT_INSTALLED] = true;
+}
 
-  sequelize.addHook('beforeFind', addTraceId);
-  sequelize.addHook('beforeCreate', addTraceId);
-  sequelize.addHook('beforeUpdate', addTraceId);
-  sequelize.addHook('beforeDestroy', addTraceId);
-  sequelize.addHook('beforeBulkCreate', addTraceId);
-  sequelize.addHook('beforeBulkUpdate', addTraceId);
-  sequelize.addHook('beforeBulkDestroy', addTraceId);
-  (sequelize as any).addHook('beforeQuery', addTraceId);
+export function initSequelizeModelsFromDsl(sequelize: Sequelize, dsl: DslRoot): OrmInitResult {
+  installTraceIdComment(sequelize);
 
   const models: Record<string, ModelStatic<Model>> = {};
   const junctionModels: Record<string, ModelStatic<Model>> = {};
