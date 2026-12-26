@@ -71,6 +71,7 @@ function stableJsonStringify(value: unknown): string {
 
 function parseColumnType(t: unknown): { kind: string; len?: number } {
   const s = String(t ?? '').toLowerCase();
+  if (s === 'array' || s.endsWith('[]')) return { kind: 'array' };
   const m = s.match(/^character varying\((\d+)\)/) || s.match(/^varchar\((\d+)\)/);
   if (m) return { kind: 'varchar', len: Number(m[1]) };
   if (s.includes('text')) return { kind: 'text' };
@@ -107,6 +108,13 @@ function isWidening(from: { kind: string; len?: number }, to: { kind: string; le
   if (from.kind === 'varchar' && to.kind === 'text') return true;
   if (from.kind === 'int' && to.kind === 'bigint') return true;
   return false;
+}
+
+// The column kinds that parseColumnType reads the same way from the live table and from the DSL.
+const COMPARABLE_KINDS = new Set(['varchar', 'text', 'int', 'bigint', 'boolean', 'jsonb', 'datetime', 'number', 'uuid', 'array']);
+
+function formatKind(t: { kind: string; len?: number }) {
+  return `${t.kind}${t.len ? `(${t.len})` : ''}`;
 }
 
 function fieldTypeForDsl(f: any): { kind: string; len?: number } {
@@ -225,11 +233,65 @@ function assertNoNarrowing(prevDsl: DslRoot, nextDsl: DslRoot) {
       const to = fieldTypeForDsl(nextField);
       if (!isWidening(from, to)) {
         throw new SafeSyncNarrowingBlockedError(
-          `SafeSync: narrowing type change blocked: ${modelKey}.${fieldKey} (${from.kind}${from.len ? `(${from.len})` : ''} -> ${to.kind}${to.len ? `(${to.len})` : ''})`,
+          `SafeSync: narrowing type change blocked: ${modelKey}.${fieldKey} (${formatKind(from)} -> ${formatKind(to)})`,
         );
       }
     }
+
+    // An index that the earlier DSL defines must stay in the DSL. A change of the columns
+    // or of the column order is a removal of the old index.
+    for (const kind of ['unique', 'many'] as const) {
+      const nextKeys = new Set(dslIndexColumns(nextSpec, kind).map((cols) => cols.join(',')));
+      for (const cols of dslIndexColumns(prevSpec, kind)) {
+        if (!nextKeys.has(cols.join(','))) {
+          throw new SafeSyncNarrowingBlockedError(`SafeSync: index removed (narrowing): ${modelKey}.${kind}[${cols.join(',')}]`);
+        }
+      }
+    }
   }
+}
+
+function dslIndexColumns(spec: unknown, kind: 'unique' | 'many'): string[][] {
+  const list = (spec as any)?.indexes?.[kind];
+  if (!Array.isArray(list)) return [];
+  return list.filter((cols: unknown) => Array.isArray(cols) && cols.length).map((cols: unknown[]) => cols.map(String));
+}
+
+type LiveColumnCheck = {
+  narrowing: string[];
+  unknown: string[];
+};
+
+// Compares each column of an existing table with the DSL attribute. The check runs with or
+// without a snapshot, before safeSync writes to the database.
+async function checkLiveColumns(
+  sequelize: Sequelize,
+  models: Record<string, ModelStatic<Model>>,
+  modelKeys: string[],
+): Promise<LiveColumnCheck> {
+  const qi = sequelize.getQueryInterface();
+  const out: LiveColumnCheck = { narrowing: [], unknown: [] };
+  for (const modelKey of modelKeys) {
+    const model = models[modelKey];
+    if (!model) continue;
+    const tableName = (model as any).getTableName?.() ?? modelKey;
+    const table = typeof tableName === 'string' ? tableName : (tableName as any).tableName;
+    if (!(await tableExists(sequelize, table))) continue;
+
+    const described: any = await qi.describeTable(table);
+    const attrs = (model as any).getAttributes ? (model as any).getAttributes() : (model as any).rawAttributes;
+    for (const [attrKey, attr] of Object.entries(attrs || {})) {
+      const col = (attr as any).field || attrKey;
+      if (!described[col]) continue;
+      const current = parseColumnType(described[col]?.type);
+      const desired = desiredTypeFromAttr(attr);
+      if (isWidening(current, desired)) continue;
+      const label = `${table}.${col} (${formatKind(current)} -> ${formatKind(desired)})`;
+      if (COMPARABLE_KINDS.has(current.kind) && COMPARABLE_KINDS.has(desired.kind)) out.narrowing.push(label);
+      else out.unknown.push(label);
+    }
+  }
+  return out;
 }
 
 export type SafeSyncOptions = {
@@ -285,6 +347,17 @@ export async function safeSync(opts: SafeSyncOptions): Promise<SafeSyncReport> {
   }
   if (prevSnapshotDsl) assertNoNarrowing(prevSnapshotDsl, opts.dsl);
 
+  // Live table checks. They also cover the first sync, which has no snapshot.
+  const live = await checkLiveColumns(opts.sequelize, models, ordered);
+  if (live.narrowing.length) {
+    throw new SafeSyncNarrowingBlockedError(
+      `SafeSync: narrowing type change blocked against the live table: ${live.narrowing.join(', ')}`,
+    );
+  }
+  for (const label of live.unknown) {
+    logger.warn(`[safeSync] column type not compared, no change applied: ${label}`);
+  }
+
   // Create/alter tables in FK dependency order.
   for (const modelKey of ordered) {
     const model = models[modelKey];
@@ -314,7 +387,7 @@ export async function safeSync(opts: SafeSyncOptions): Promise<SafeSyncReport> {
       const current = parseColumnType((described as any)[col]?.type);
       const desired = desiredTypeFromAttr(attr);
       if (!isWidening(current, desired)) {
-        // Do nothing (non-destructive), but snapshot check above should have blocked narrowing in DSL-driven cases.
+        // The live table check above blocked a narrowing change, or it logged a warning for a type it cannot compare.
         continue;
       }
 
