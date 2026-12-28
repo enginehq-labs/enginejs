@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import type { ServiceFactoryCtx, ServiceRegistry, ServiceScope, ResolveCtx } from './types.js';
 
 type Factory = (ctx: ServiceFactoryCtx) => unknown;
@@ -8,9 +10,17 @@ type Registration = {
   singleton?: unknown;
 };
 
+type Frame = {
+  context: unknown;
+  instances: Map<Registration, unknown>;
+};
+
+type Frames = Partial<Record<Exclude<ServiceScope, 'singleton'>, Frame>>;
+
 export class DefaultServiceRegistry implements ServiceRegistry {
   private readonly registrations = new Map<string, Registration>();
   private readonly defaultFactoryCtx: ServiceFactoryCtx;
+  private readonly frames = new AsyncLocalStorage<Frames>();
 
   constructor(config: unknown = {}) {
     this.defaultFactoryCtx = { config };
@@ -35,9 +45,19 @@ export class DefaultServiceRegistry implements ServiceRegistry {
       return reg.singleton as T;
     }
 
-    // Request/job-scoped lifecycle is implemented later; for now, factory-per-resolve.
+    // The registration sets the lifetime, so `ctx` has no effect.
     void ctx;
-    return reg.factory(this.defaultFactoryCtx) as T;
+    const frame = this.frames.getStore()?.[reg.scope];
+    // Outside its scope, the service has no lifetime to share an instance in.
+    if (!frame) return reg.factory(this.defaultFactoryCtx) as T;
+    if (!frame.instances.has(reg)) {
+      frame.instances.set(reg, reg.factory({ ...this.defaultFactoryCtx, context: frame.context }));
+    }
+    return frame.instances.get(reg) as T;
+  }
+
+  runInScope<T>(scope: Exclude<ServiceScope, 'singleton'>, context: unknown, fn: () => T): T {
+    return this.frames.run({ ...this.frames.getStore(), [scope]: { context, instances: new Map() } }, fn);
   }
 
   has(name: string): boolean {

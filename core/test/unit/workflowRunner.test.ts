@@ -79,7 +79,7 @@ function buildRunner(args: { specs: Record<string, any>; steps: Record<string, (
     services,
     logger: args.logger ?? silentLogger,
   });
-  return { runner, outbox };
+  return { runner, outbox, services };
 }
 
 const onCreate = [{ type: 'model', model: 'order', actions: ['create'] }];
@@ -287,4 +287,30 @@ test('retryPolicy: the workflow retry comes first, then the runner options, then
   assert.deepEqual(retryPolicy(undefined, { maxAttempts: 3, baseDelayMs: 10, maxDelayMs: 20 }), { maxAttempts: 3, baseDelayMs: 10, maxDelayMs: 20 });
   assert.deepEqual(retryPolicy({ retry: { maxAttempts: 7 } }, { maxAttempts: 3, baseDelayMs: 10 }), { maxAttempts: 7, baseDelayMs: 10, maxDelayMs: 60_000 });
   assert.deepEqual(retryPolicy({ retry: { baseDelayMs: 500, maxDelayMs: 100 } }, {}), { maxAttempts: 5, baseDelayMs: 500, maxDelayMs: 500 });
+});
+
+test('WorkflowRunner: each workflow execution has its own job scope', async () => {
+  const seen: Array<{ instance: unknown; context: any }> = [];
+  const { runner, outbox, services } = buildRunner({
+    specs: {
+      a: { triggers: onCreate, steps: [{ op: 'custom', name: 'look' }, { op: 'custom', name: 'look' }] },
+      b: { triggers: onCreate, steps: [{ op: 'custom', name: 'look' }] },
+    },
+    steps: {
+      look: () => {
+        const instance = services.resolve<any>('perJob', { scope: 'job' });
+        seen.push({ instance, context: instance.context });
+      },
+    },
+  });
+  services.register('perJob', 'job', ({ context }) => ({ context }));
+  outbox.add({ model: 'order', action: 'create', after: { id: 1 } });
+
+  await runner.runOnce();
+
+  assert.equal(seen.length, 3);
+  assert.equal(seen[0]!.instance, seen[1]!.instance);
+  assert.notEqual(seen[1]!.instance, seen[2]!.instance);
+  assert.deepEqual(seen.map((s) => s.context.workflow), ['a', 'a', 'b']);
+  assert.equal(seen[0]!.context.event.model, 'order');
 });

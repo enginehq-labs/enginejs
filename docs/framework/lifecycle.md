@@ -9,8 +9,20 @@ The `ServiceRegistry` interface registers and resolves system components. `Defau
 ### Service Scopes
 Services can be registered with the following scopes:
 - **`singleton`:** The service factory is executed once per application lifetime. The result is cached and returned for all subsequent resolutions.
-- **`request`:** Accepted, but not implemented yet. The factory runs on every resolve, not once for each HTTP request.
-- **`job`:** Accepted, but not implemented yet. The factory runs on every resolve, not once for each workflow execution.
+- **`request`:** One instance for each HTTP request. The factory gets `context` `{ req, res }`.
+- **`job`:** One instance for each workflow execution, which is one workflow on one event. A retry is a new execution. The factory gets `context` `{ event, actor, workflow }`.
+
+The registration sets the lifetime. The `scope` argument of `resolve` has no effect.
+
+```ts
+services.register('tenantDb', 'request', ({ context }) => openTenantDb((context as { req: Request }).req));
+```
+
+Obey these rules for a `request` or `job` service:
+
+- Outside its scope, the factory runs on each resolve, and `context` is `undefined`. For example, a workflow worker has no request scope.
+- A `singleton` factory runs only once. Do not resolve a `request` or `job` service in it, because the singleton keeps that one instance.
+- The registry does not close an instance when the scope ends.
 
 ### Default Services
 The following core services are registered during `createEngine()`:

@@ -405,3 +405,38 @@ test('CRUD: create enqueues workflow outbox event afterPersist when workflows en
     close();
   }
 });
+
+test('createExpressApp: a request service has one instance for each HTTP request', async () => {
+  const services = new DefaultServiceRegistry({});
+  mockLogger(services);
+  let made = 0;
+  services.register<{ n: number; path: string }>('perRequest', 'request', ({ context }) => ({
+    n: ++made,
+    path: (context as { req: { path: string } }).req.path,
+  }));
+  const config: any = { auth: { jwt: { accessSecret: 'x' } }, http: {} };
+
+  const app = await createExpressApp({
+    services,
+    getDsl: () => ({}) as any,
+    getOrm: () => ({}) as any,
+    getConfig: () => config,
+    registerCustomRoutes: async (ex) => {
+      ex.post('/who', async (req, res) => {
+        const first = req.services!.get<{ n: number; path: string }>('perRequest');
+        await new Promise((resolve) => setImmediate(resolve));
+        const second = services.resolve<{ n: number }>('perRequest', { scope: 'singleton' });
+        res.ok({ first: first.n, second: second.n, path: first.path });
+      });
+    },
+  });
+  const { url, close } = await listen(app);
+  try {
+    const post = () => request(`${url}/who`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    const [a, b] = [(await post()).body.data, (await post()).body.data];
+    assert.deepEqual(a, { first: 1, second: 1, path: '/who' });
+    assert.deepEqual(b, { first: 2, second: 2, path: '/who' });
+  } finally {
+    close();
+  }
+});
