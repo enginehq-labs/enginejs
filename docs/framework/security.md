@@ -36,6 +36,17 @@ For create and update, RLS operates in one of two modes. The default is `validat
 - **`validate`:** The system checks each protected field that the payload contains, with strict equality, before and after the pipeline phases. A missing field passes and is not filled in. A mismatch denies the request.
 - **`via` rules:** A `via` rule protects no field. On create and update, the system selects the written row with the `via` subquery inside the write transaction. If the row is out of scope, the write rolls back and the request is denied.
 
+### Related records
+A related record follows the ACL and RLS of its own model:
+
+| Data | RLS action | Denied result |
+|---|---|---|
+| `includeDepth`, to-one relation | `read` | `null` |
+| `includeDepth`, to-many relation | `list` | the record is not in the array |
+| `<field>_auto_name` | `read` | `null` |
+
+ACL uses `read` in each case. Each joined record also runs the `response` pipeline of its model: `read` for a to-one relation, `list` for a to-many relation. A `bypassAclRls` call skips ACL and RLS on related records too, and the pipelines still run.
+
 ### Bypassing RLS
 RLS can be bypassed based on:
 - **Roles:** Defined in the global RLS config (e.g., `super_admin`).

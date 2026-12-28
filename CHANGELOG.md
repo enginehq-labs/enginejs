@@ -17,6 +17,11 @@ is in the "Breaking changes" list of its release.
 
 ### Breaking changes
 
+- A read with `includeDepth` applies the ACL, RLS and response pipeline of each related
+  model. A denied record is `null`, or is not in its array. (#34)
+- `<field>_auto_name` is `null` when the actor cannot read the related record. (#34)
+- A joined record no longer holds the inverse side of a junction, such as the owners of
+  a tag. (#34)
 - A factory of a `request` or `job` service no longer runs on each resolve in its scope. (#29)
 - The `ServiceRegistry` interface has a new method, `runInScope`. A custom
   implementation must add it. (#29)
@@ -28,6 +33,10 @@ is in the "Breaking changes" list of its release.
 
 ### Fixed
 
+- **Security:** `includeDepth` and `<field>_auto_name` returned records that a direct read
+  denies, and hashes that a response pipeline removes. 0.4.0 and earlier have this
+  defect. (#34)
+- `includeDepth` no longer returns a removed junction link. (#34)
 - Two instances no longer apply the same migration. The migration runner holds a
   PostgreSQL advisory lock while it applies a migration. (#27)
 - A failed migration no longer leaves partial changes, unless it has

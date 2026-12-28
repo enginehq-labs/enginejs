@@ -199,18 +199,43 @@ async function attachJunctionIds({
   }
 }
 
+/** The caller that related records must be visible to. A bypass call has none. */
+type RelatedAccess = { actor: Actor; dsl: DslRoot; rls: RlsEngine };
+
+/**
+ * The filter that limits a related model to the records that the actor can read from it.
+ * It returns null when there is no limit, and a filter with no rows when access is denied.
+ */
+function relatedWhere(
+  orm: OrmInitResult,
+  { actor, dsl, rls }: RelatedAccess,
+  modelKey: string,
+  action: 'list' | 'read',
+): any {
+  const { Op } = getSequelizeLib(orm);
+  const none = { [Op.or]: [] };
+  const spec = dsl[modelKey];
+  if (!isDslModelSpec(spec)) return none;
+  if (!new AclEngine().can({ actor, modelKey, modelSpec: spec, action: 'read' }).allow) return none;
+  const scope = rls.scope({ actor, modelKey, action });
+  if (!scope.allow) return none;
+  return rlsWhereToSequelize(orm, modelKey, scope.where);
+}
+
 async function addFkAutoNames({
   orm,
   dsl,
   modelKey,
   rows,
   transaction,
+  access,
 }: {
   orm: OrmInitResult;
   dsl: DslRoot;
   modelKey: string;
   rows: Array<Record<string, any>>;
   transaction?: any;
+  access?: RelatedAccess;
 }) {
   const spec = dsl[modelKey];
   if (!isDslModelSpec(spec)) return;
@@ -236,8 +261,9 @@ async function addFkAutoNames({
     if ((targetModel as any).rawAttributes?.deleted) where.deleted = false;
     if ((targetModel as any).rawAttributes?.archived) where.archived = false;
 
+    const visible = access ? relatedWhere(orm, access, target.source, 'read') : null;
     const found = (await targetModel.findAll({
-      where,
+      where: visible ? { [getSequelizeLib(orm).Op.and]: [where, visible] } : where,
       attributes: [target.sourceid, 'auto_name'],
       raw: true,
       ...(transaction ? { transaction } : {}),
@@ -538,42 +564,58 @@ function sortToOrder(sort: SortSpec[], pkField: string, spec?: DslModelSpec): an
   return out;
 }
 
+type IncludedRelation = { as: string; modelKey: string; toMany: boolean; children: IncludedRelation[] };
+
+/**
+ * Builds the joins of `includeDepth`, and the list of the joined relations. With `access`, each join gets the ACL and RLS
+ * of its model: a to-one relation as a read, and a to-many relation as a list.
+ */
 function buildIncludeGraph({
   orm,
+  dsl,
   model,
   depth,
-  includeBelongsTo,
   includeDefaultFilters,
+  access,
 }: {
   orm: OrmInitResult;
+  dsl: DslRoot;
   model: any;
   depth: number;
-  includeBelongsTo: boolean;
   includeDefaultFilters: boolean;
-}): any[] {
+  access?: RelatedAccess | undefined;
+}): { include: any[]; relations: IncludedRelation[] } {
+  const include: any[] = [];
+  const relations: IncludedRelation[] = [];
+  if (!depth || depth < 1) return { include, relations };
   const { Op } = getSequelizeLib(orm);
-  if (!depth || depth < 1) return [];
-  const out: any[] = [];
+  const spec = dsl[String(model.name)];
   const assocs = (model as any).associations || {};
-  const keys = Object.keys(assocs).sort((a, b) => a.localeCompare(b));
-  for (const as of keys) {
+  for (const as of Object.keys(assocs).sort((a, b) => a.localeCompare(b))) {
     if (as.startsWith('$')) continue;
     const assoc = assocs[as];
     const kind = String(assoc?.associationType || '');
-    if (!includeBelongsTo && kind === 'BelongsTo') continue;
-    const childModel = assoc?.target;
-    const include: any = { association: as, required: false };
-    if (includeDefaultFilters) include.where = { [Op.and]: [{ deleted: false }, { archived: false }] };
-    include.include = buildIncludeGraph({
-      orm,
-      model: childModel,
-      depth: depth - 1,
-      includeBelongsTo: true,
-      includeDefaultFilters,
+    // The inverse side of a junction is not a field of this model, so the response drops it.
+    if (kind === 'BelongsToMany' && !(isDslModelSpec(spec) && spec.fields[as])) continue;
+    const child = assoc?.target;
+    const modelKey = String(child?.name);
+    const toMany = kind !== 'BelongsTo';
+    const parts: any[] = [];
+    if (includeDefaultFilters) parts.push({ deleted: false }, { archived: false });
+    const visible = access ? relatedWhere(orm, access, modelKey, toMany ? 'list' : 'read') : null;
+    if (visible) parts.push(visible);
+    const nested = buildIncludeGraph({ orm, dsl, model: child, depth: depth - 1, includeDefaultFilters, access });
+    include.push({
+      association: as,
+      required: false,
+      ...(parts.length ? { where: { [Op.and]: parts } } : {}),
+      // A removed junction link stays in the table as archived.
+      ...(assoc?.through ? { through: { attributes: [], where: { deleted: false, archived: false } } } : {}),
+      include: nested.include,
     });
-    out.push(include);
+    relations.push({ as, modelKey, toMany, children: nested.relations });
   }
-  return out;
+  return { include, relations };
 }
 
 export class CrudService {
@@ -646,6 +688,37 @@ export class CrudService {
     let out = run('afterPersist', row);
     if (args.options?.runResponsePipeline !== false) out = run('response', out);
     return out;
+  }
+
+  /** Runs the response pipeline of each joined record, the deepest records first. */
+  private runRelatedResponses(
+    args: CrudCtx & { options?: CrudCallOptions },
+    rows: Array<Record<string, any>>,
+    relations: IncludedRelation[],
+  ): void {
+    if (args.options?.runPipelines === false || args.options?.runResponsePipeline === false) return;
+    const dsl = this.getDsl();
+    const registry = this.getPipelineRegistry();
+    const services = args.options?.services ?? this.pipelineServices();
+    for (const { as, modelKey, toMany, children } of relations) {
+      const respond = (row: Record<string, any>) => {
+        this.runRelatedResponses(args, [row], children);
+        return this.pipelines.runPhase({
+          dsl,
+          registrySpec: registry?.get?.(modelKey),
+          action: toMany ? 'list' : 'read',
+          phase: 'response',
+          modelKey,
+          actor: args.actor,
+          input: row,
+          services,
+        }).output;
+      };
+      for (const row of rows) {
+        const value = row[as];
+        if (value) row[as] = Array.isArray(value) ? value.map(respond) : respond(value);
+      }
+    }
   }
 
   private pipelineServices() {
@@ -772,16 +845,14 @@ export class CrudService {
       const offset = limit > 0 ? (ast.page - 1) * limit : undefined;
       const order = sortToOrder(ast.sort, pk, spec);
 
-      const include =
-        ast.includeDepth > 0
-          ? buildIncludeGraph({
-              orm,
-              model,
-              depth: ast.includeDepth,
-              includeBelongsTo: true,
-              includeDefaultFilters: !ast.includeDeleted && !ast.includeArchived,
-            })
-          : undefined;
+      const { include, relations } = buildIncludeGraph({
+        orm,
+        dsl,
+        model,
+        depth: ast.includeDepth,
+        includeDefaultFilters: !ast.includeDeleted && !ast.includeArchived,
+        access: { actor: args.actor, dsl, rls },
+      });
 
       const results = (await (model as any).findAll({
         where,
@@ -791,10 +862,11 @@ export class CrudService {
         raw: ast.includeDepth === 0,
       })) as Array<Record<string, unknown>>;
       const rows = ast.includeDepth === 0 ? results : (results as any[]).map((r) => ((r as any)?.toJSON ? (r as any).toJSON() : r));
+      this.runRelatedResponses(args, rows as any, relations);
 
       if (ast.includeDepth === 0) {
         await attachJunctionIds({ orm, modelKey: args.modelKey, spec, pk, rows: rows as any });
-        await addFkAutoNames({ orm, dsl, modelKey: args.modelKey, rows: rows as any });
+        await addFkAutoNames({ orm, dsl, modelKey: args.modelKey, rows: rows as any, access: { actor: args.actor, dsl, rls } });
       }
       const totalCount = (await (model as any).count({ where })) as number;
       const pagination =
@@ -872,16 +944,13 @@ export class CrudService {
     const limit = ast.limit;
     const offset = limit > 0 ? (ast.page - 1) * limit : undefined;
     const order = sortToOrder(ast.sort, pk, spec);
-    const include =
-      ast.includeDepth > 0
-        ? buildIncludeGraph({
-            orm,
-            model,
-            depth: ast.includeDepth,
-            includeBelongsTo: true,
-            includeDefaultFilters: !ast.includeDeleted && !ast.includeArchived,
-          })
-        : undefined;
+    const { include, relations } = buildIncludeGraph({
+      orm,
+      dsl,
+      model,
+      depth: ast.includeDepth,
+      includeDefaultFilters: !ast.includeDeleted && !ast.includeArchived,
+    });
 
     const results = (await (model as any).findAll({
       where,
@@ -891,6 +960,7 @@ export class CrudService {
       raw: ast.includeDepth === 0,
     })) as Array<Record<string, unknown>>;
     const rows = ast.includeDepth === 0 ? results : (results as any[]).map((r) => ((r as any)?.toJSON ? (r as any).toJSON() : r));
+    this.runRelatedResponses(args, rows as any, relations);
     if (ast.includeDepth === 0) {
       await attachJunctionIds({ orm, modelKey: args.modelKey, spec, pk, rows: rows as any });
       await addFkAutoNames({ orm, dsl, modelKey: args.modelKey, rows: rows as any });
@@ -1050,7 +1120,7 @@ export class CrudService {
           }
         }
 
-        await addFkAutoNames({ orm, dsl, modelKey: args.modelKey, rows: [row as any], transaction: t });
+        await addFkAutoNames({ orm, dsl, access: { actor: args.actor, dsl, rls }, modelKey: args.modelKey, rows: [row as any], transaction: t });
         row = pruneRowToDsl(spec, row as any);
 
         // The event is part of the data transaction (#10).
@@ -1183,23 +1253,23 @@ export class CrudService {
       if (scopeWhere) whereParts.push(scopeWhere);
       const where = whereParts.length === 1 ? whereParts[0]! : { [getSequelizeLib(orm).Op.and]: whereParts };
 
-      const include = includeDepth > 0
-        ? buildIncludeGraph({
-            orm,
-            model,
-            depth: includeDepth,
-            includeBelongsTo: true,
-            includeDefaultFilters: !includeDeleted && !includeArchived,
-          })
-        : undefined;
+      const { include, relations } = buildIncludeGraph({
+        orm,
+        dsl,
+        model,
+        depth: includeDepth,
+        includeDefaultFilters: !includeDeleted && !includeArchived,
+        access: { actor: args.actor, dsl, rls },
+      });
 
       const rawRow = (await (model as any).findOne({ where, include, raw: includeDepth === 0 })) as Record<string, any> | null;
       if (!rawRow) throw new CrudNotFoundError('Not found');
       const row = (rawRow as any)?.toJSON ? (rawRow as any).toJSON() : rawRow;
+      this.runRelatedResponses(args, [row], relations);
 
       if (includeDepth === 0) {
         await attachJunctionIds({ orm, modelKey: args.modelKey, spec, pk, rows: [row] });
-        await addFkAutoNames({ orm, dsl, modelKey: args.modelKey, rows: [row] });
+        await addFkAutoNames({ orm, dsl, access: { actor: args.actor, dsl, rls }, modelKey: args.modelKey, rows: [row] });
       }
 
       const runPipelines = args.options?.runPipelines !== false;
@@ -1228,19 +1298,18 @@ export class CrudService {
     if (!includeDeleted && (model as any).rawAttributes?.deleted) whereParts.push({ deleted: false });
     if (!includeArchived && (model as any).rawAttributes?.archived) whereParts.push({ archived: false });
     const where = whereParts.length === 1 ? whereParts[0]! : { [getSequelizeLib(orm).Op.and]: whereParts };
-    const include = includeDepth > 0
-      ? buildIncludeGraph({
-          orm,
-          model,
-          depth: includeDepth,
-          includeBelongsTo: true,
-          includeDefaultFilters: !includeDeleted && !includeArchived,
-        })
-      : undefined;
+    const { include, relations } = buildIncludeGraph({
+      orm,
+      dsl,
+      model,
+      depth: includeDepth,
+      includeDefaultFilters: !includeDeleted && !includeArchived,
+    });
 
     const rawRow = (await (model as any).findOne({ where, include, raw: includeDepth === 0 })) as Record<string, any> | null;
     if (!rawRow) throw new CrudNotFoundError('Not found');
     const row = (rawRow as any)?.toJSON ? (rawRow as any).toJSON() : rawRow;
+    this.runRelatedResponses(args, [row], relations);
 
     if (includeDepth === 0) {
       await attachJunctionIds({ orm, modelKey: args.modelKey, spec, pk, rows: [row] });
@@ -1393,7 +1462,7 @@ export class CrudService {
           }
         }
 
-        await addFkAutoNames({ orm, dsl, modelKey: args.modelKey, rows: [row as any], transaction: t });
+        await addFkAutoNames({ orm, dsl, access: { actor: args.actor, dsl, rls }, modelKey: args.modelKey, rows: [row as any], transaction: t });
         // The event is part of the data transaction (#10).
         await this.emitWorkflow({ modelKey: args.modelKey, action: 'update', before, after: row, actor: args.actor, origin: args.origin, originChain: args.originChain, parentEventId: args.parentEventId, transaction: t });
       });
