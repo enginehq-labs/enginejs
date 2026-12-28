@@ -9,6 +9,8 @@ is in the "Breaking changes" list of its release.
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-28
+
 ### Breaking changes
 
 - `safeSync` compares each column of an existing table with the DSL, also on the first
@@ -27,6 +29,13 @@ is in the "Breaking changes" list of its release.
   comment. (#11)
 - `safeSync` logs a warning for a live column type that it cannot compare with the DSL.
   Before, it skipped the column with no message. (#11)
+
+### Upgrade
+
+- If `safeSync` throws `SafeSyncNarrowingBlockedError` for a column that a migration
+  widened, change the DSL type to match the live column.
+- Keep each `unique` and `many` index in the DSL, with the same columns in the same
+  order. `safeSync` blocks a removal.
 
 ## 0.3.0 - 2026-12-25
 
