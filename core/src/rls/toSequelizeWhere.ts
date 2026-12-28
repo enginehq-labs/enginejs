@@ -110,6 +110,12 @@ export function rlsWhereToSequelize(orm: OrmInitResult, modelKey: string, where:
   if (!where) return null;
   const { Op } = getSequelizeLib(orm);
   if ((where as any).eq) return { [String((where as any).eq.field)]: (where as any).eq.value };
+  if ((where as any).in) {
+    const { field, values } = (where as any).in;
+    return { [String(field)]: { [Op.in]: values } };
+  }
+  // A custom filter that cannot convert denies the rows.
+  if ((where as any).custom?.where) return rlsWhereToSequelize(orm, modelKey, (where as any).custom.where) ?? denyAll(orm);
   if ((where as any).via) {
     const v = (where as any).via;
     return viaToSequelize({ orm, rootModelKey: modelKey, subjectId: v.subjectId, chain: v.chain });

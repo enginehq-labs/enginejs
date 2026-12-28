@@ -14,12 +14,18 @@ is in the "Breaking changes" list of its release.
 - A `request` service has one instance for each HTTP request, and a `job` service has
   one instance for each workflow execution. The factory reads the request or the event
   from `context`. (#29)
+- Custom RLS rules. `{ "custom": "name" }` reads the predicate service
+  `rls.custom.name`, which gives the row filter for reads and writes. (#30)
 
 ### Breaking changes
 
 - A factory of a `request` or `job` service no longer runs on each resolve in its scope. (#29)
 - The `ServiceRegistry` interface has a new method, `runInScope`. A custom
   implementation must add it. (#29)
+- `engine.init` throws for an RLS policy on an unknown model or action, and for a rule
+  that does not have exactly one form. Before, the engine ignored the policy or a part
+  of the rule. (#30)
+- `RlsWhere` has two new node types, `in` and `custom`, and `eq` accepts a boolean. (#30)
 - Each migration runs in one transaction with its record. A statement that PostgreSQL
   refuses in a transaction, such as `CREATE INDEX CONCURRENTLY`, now needs
   `transaction: false` on the migration. A `transaction: false` migration needs a pool
