@@ -419,7 +419,7 @@ export class WorkflowRunner {
     return matched;
   }
 
-  private async runWorkflow(wf: WorkflowSpec, evt: WorkflowOutboxEvent): Promise<void> {
+  private async runWorkflow(key: string, wf: WorkflowSpec, evt: WorkflowOutboxEvent): Promise<void> {
     const { actor, mode } = actorFor(wf, evt);
     if (mode === 'system') {
       this.deps.logger.info('[workflow] audited system actor', { workflow: wf.name, eventId: evt.id });
@@ -430,9 +430,11 @@ export class WorkflowRunner {
         subject: wf.impersonate?.subject,
       });
     }
-    for (const step of wf.steps || []) {
-      await this.runStep(step, { event: evt, actor });
-    }
+    await this.deps.services.runInScope('job', { event: evt, actor, workflow: key }, async () => {
+      for (const step of wf.steps || []) {
+        await this.runStep(step, { event: evt, actor });
+      }
+    });
   }
 
   private hasStateColumn(): boolean {
@@ -469,7 +471,7 @@ export class WorkflowRunner {
 
       const policy = retryPolicy(wf, opts);
       try {
-        await this.runWorkflow(wf, evt);
+        await this.runWorkflow(name, wf, evt);
         state[name] = { status: 'done', attempts: cur.attempts + 1 };
       } catch (e) {
         const attempts = cur.attempts + 1;
