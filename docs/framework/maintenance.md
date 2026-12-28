@@ -40,6 +40,32 @@ The Migration Runner is used for explicit schema changes that cannot be handled 
 2. **Status Tracking**: Executed migrations are tracked in the `engine_migrations` table.
 3. **Execution**: The runner sorts migrations by ID and executes only those that have not been applied yet.
 
+### Lock
+The runner holds a PostgreSQL advisory lock while it applies a migration. Thus only one instance applies migrations at a time. The other instances wait, and then skip the applied migrations.
+
+### Transaction
+Each migration runs in one transaction with its record. If the migration fails, the database rolls back the changes and the record. You can run it again.
+
+The `query` method of the Sequelize instance in the context joins this transaction. The QueryInterface and the models of that instance join it too. A call to `sequelize.transaction()` in a migration makes a savepoint. These rules have limits:
+- A query on a different Sequelize instance or database client does not join the transaction.
+- A failed statement stops the transaction, also when the migration catches the error. To continue after an error, run the statement in `sequelize.transaction()`.
+- Do not send `COMMIT` or `ROLLBACK` as SQL.
+
+### Migrations without a transaction
+Some statements cannot run in a transaction, such as `CREATE INDEX CONCURRENTLY`. Set `transaction: false` on that migration:
+
+```ts
+{
+  id: '002_order_title_index',
+  transaction: false,
+  async up({ sequelize }) {
+    await sequelize.query('CREATE INDEX CONCURRENTLY order_title ON "order" (title)');
+  },
+}
+```
+
+A failure can then leave partial changes, so write one statement in each such migration. The runner still holds the lock. The lock uses one pool connection, so the pool must hold two connections or more.
+
 ### Context
 The `up` function receives a context containing:
 - `sequelize`: The initialized Sequelize instance.

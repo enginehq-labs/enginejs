@@ -9,6 +9,21 @@ is in the "Breaking changes" list of its release.
 
 ## Unreleased
 
+### Breaking changes
+
+- Each migration runs in one transaction with its record. A statement that PostgreSQL
+  refuses in a transaction, such as `CREATE INDEX CONCURRENTLY`, now needs
+  `transaction: false` on the migration. A `transaction: false` migration needs a pool
+  of two connections or more. A failed statement stops the transaction, also when the
+  migration catches the error. (#27)
+
+### Fixed
+
+- Two instances no longer apply the same migration. The migration runner holds a
+  PostgreSQL advisory lock while it applies a migration. (#27)
+- A failed migration no longer leaves partial changes, unless it has
+  `transaction: false`. (#27)
+
 ## 0.4.0 - 2026-12-28
 
 ### Breaking changes
