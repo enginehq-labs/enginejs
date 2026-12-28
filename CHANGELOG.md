@@ -34,6 +34,8 @@ is in the "Breaking changes" list of its release.
 
 ### Fixed
 
+- **Security:** a workflow `db.update` step could move a row out of a `via` rule scope.
+  0.4.0 and earlier have this defect. (#36)
 - Two instances no longer apply the same migration. The migration runner holds a
   PostgreSQL advisory lock while it applies a migration. (#27)
 - A failed migration no longer leaves partial changes, unless it has

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createEngine } from '../../src/engine/createEngine.js';
 import { dockerAvailable, ensureDockerImage, getSharedPgPort, ensurePgDatabase, waitFor } from './helpers/dockerPostgres.js';
 
-test('docker postgres: a custom RLS rule limits reads and writes', async (t) => {
+test('docker postgres: custom and via RLS rules limit reads and writes', async (t) => {
   if (!dockerAvailable()) return t.skip('Docker not available');
 
   const image = process.env.ENGINEJS_TEST_PG_IMAGE || 'postgres:16-alpine';
@@ -34,6 +34,12 @@ test('docker postgres: a custom RLS rule limits reads and writes', async (t) => 
     fields: { id, model: { type: 'string' }, action: { type: 'string' }, status: { type: 'string' } },
     access: {},
   });
+  write(modelsDir, 'project', { fields: { id, owner: { type: 'int' } }, access: { read: all, create: all, update: all, delete: all } });
+  write(modelsDir, 'task', { fields: { id, project_id: { type: 'int' } }, access: { read: all, create: all, update: all, delete: all } });
+  const viaProject = {
+    subject: 'user',
+    via: [{ fromModel: 'task', fromField: 'project_id', toModel: 'project', toField: 'id' }],
+  };
   write(modelsDir, 'note', {
     fields: { id, title: { type: 'string' }, team: { type: 'string' } },
     access: { read: all, create: all, update: all, delete: all },
@@ -46,7 +52,7 @@ test('docker postgres: a custom RLS rule limits reads and writes', async (t) => 
     dsl: { fragments: { modelsDir, metaDir } },
     auth: { jwt: { accessSecret: 'x'.repeat(32), accessTtl: '1h' }, sessions: { enabled: false, refreshTtlDays: 30, refreshRotate: true } },
     acl: {},
-    rls: { subjects: {}, policies: { note: { list: myTeams, read: myTeams, create: myTeams, update: myTeams, delete: myTeams } } },
+    rls: { subjects: {}, policies: { note: { list: myTeams, read: myTeams, create: myTeams, update: myTeams, delete: myTeams }, task: { update: viaProject } } },
   });
   engine.services.register('rls.custom.myTeams', 'singleton', () => ({ actor }: any) => ({
     in: { field: 'team', values: actor.claims.teams },
@@ -86,4 +92,18 @@ test('docker postgres: a custom RLS rule limits reads and writes', async (t) => 
   assert.deepEqual(await titles(), ['a:red', 'b:blue']);
   await step({ title: 'a2' }, 1);
   assert.deepEqual(await titles(), ['a2:red', 'b:blue']);
+
+  // A db.update step cannot move a row out of a via rule scope.
+  const { project, task } = services.resolve<any>('orm', { scope: 'singleton' }).models;
+  await project.bulkCreate([{}, {}]);
+  await task.create({ project_id: 1 });
+  const user = { type: 'user', model: 'user', id: 1 };
+  await assert.rejects(
+    (runner as any).runStep(
+      { op: 'db.update', model: 'task', where: { field: 'id', value: 1 }, set: { project_id: 2 } },
+      { event: {}, actor: { ...actor, subjects: { user } } },
+    ),
+    /RLS write guard/,
+  );
+  assert.equal((await task.findByPk(1, { raw: true })).project_id, 1);
 });

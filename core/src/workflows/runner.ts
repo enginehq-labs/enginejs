@@ -9,7 +9,7 @@ import type { ServiceRegistry } from '../services/types.js';
 import type { WorkflowRegistry } from '../services/types.js';
 import type { WorkflowOutboxEvent, WorkflowOutboxStatus, WorkflowRunState } from './types.js';
 import type { WorkflowSpec, WorkflowStep, WorkflowValue } from './spec.js';
-import { whereHasCustom, type RlsWhere } from '../rls/where.js';
+import { whereNeedsRowCheck, type RlsWhere } from '../rls/where.js';
 import { rlsWhereToSequelize } from '../rls/toSequelizeWhere.js';
 import { CrudService } from '../crud/service.js';
 import type { Logger } from '../observability/types.js';
@@ -380,13 +380,13 @@ export class WorkflowRunner {
         const safeSet = safeFields(m, set);
         const notUpdated = () => new WorkflowNonRetryableError(`db.update updated 0 rows (scoped or not found)`);
         const ruleWhere = (scope as any).where as RlsWhere | null;
-        if (!whereHasCustom(ruleWhere)) {
+        if (!whereNeedsRowCheck(ruleWhere)) {
           const [count] = await (m as any).update(safeSet, { where });
           if (Number(count || 0) === 0) throw notUpdated();
           return;
         }
 
-        // A custom rule also checks the new rows, so a step cannot move a row out of the scope.
+        // A via or custom rule also checks the new rows, so a step cannot move a row out of the scope.
         const pk = String((m as any).primaryKeyAttribute || 'id');
         const inScope = rlsWhereToSequelize({ sequelize: this.deps.sequelize, models: this.deps.models } as any, step.model, ruleWhere);
         await this.deps.sequelize.transaction(async (transaction) => {
