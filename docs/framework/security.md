@@ -18,6 +18,21 @@ ACL rules are defined per model in the DSL under the `access` key:
 - **Wildcard (`*`):** Allows every actor to perform the action, including the anonymous actor.
 - **Role Match:** Access is granted if at least one of the actor's roles matches an entry in the allowed list for the action.
 
+### Field rules
+A field can limit which roles read, create and update it:
+
+```json
+"salary": { "type": "int", "access": { "read": ["hr"], "create": ["hr"], "update": ["hr"] } }
+```
+
+- An absent action follows the model rule. An empty list allows no actor. `*` allows every actor.
+- The model rule still applies. A field rule cannot give more access than the model.
+- **Read:** a response omits the field, its `<field>_auto_name` label and its joined record. A list request that filters or sorts on the field is denied. `find` and the default `ui.sort` skip it.
+- **Create and update:** a request with a value for the field is denied. A workflow `db.update` step obeys the `update` rule. A value that a pipeline or `writeMode: "enforce"` sets is not checked.
+- Response pipelines receive the full row. The field rules apply to their output.
+- A `bypassAclRls` call skips field rules. A workflow event holds the full row.
+- `engine.init` throws for an unknown key in `access`, for a field rule on a primary key, and for a `read` limit on `auto_name` or on one of its source fields.
+
 ## RLS (Row-Level Security)
 RLS is the second layer of defense, ensuring that an actor can only access specific rows within a model based on their associated subjects (identities).
 

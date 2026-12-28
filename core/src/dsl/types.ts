@@ -30,6 +30,7 @@ export type DslFieldSpec = {
 
   transforms?: Array<{ name: string; args?: unknown }>;
   validate?: Array<{ name: string; args?: unknown }>;
+  access?: import('../acl/types.js').DslFieldAccessSpec;
   ui?: { label?: string; [k: string]: unknown };
 };
 

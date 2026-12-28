@@ -1,4 +1,6 @@
-import type { AclAction, AclCheckArgs, AclDecision, DslAccessSpec } from './types.js';
+import type { Actor } from '../actors/types.js';
+import type { DslModelSpec } from '../dsl/types.js';
+import type { AclAction, AclCheckArgs, AclDecision, DslAccessSpec, DslFieldAccessSpec } from './types.js';
 
 function normalizeAccessSpec(v: unknown): DslAccessSpec | null {
   if (!v || typeof v !== 'object') return null;
@@ -29,9 +31,27 @@ export class AclEngine {
     return { allow: true };
   }
 
-  // Field pruning is not implemented. pruneRead returns the row unchanged.
-  pruneRead<T>(row: T): T {
-    return row;
+  /** The fields of the model that the actor cannot read, create or update. */
+  deniedFields(actor: Actor, modelSpec: Pick<DslModelSpec, 'fields'>, action: keyof DslFieldAccessSpec): Set<string> {
+    const out = new Set<string>();
+    for (const [field, f] of Object.entries(modelSpec.fields || {})) {
+      const allowed = f?.access?.[action];
+      if (allowed && !rolesAllow(allowed, actor.roles || [])) out.add(field);
+    }
+    return out;
+  }
+
+  /** Removes each field that the actor cannot read, with its label and its joined record. */
+  pruneRead({ actor, modelSpec, row }: { actor: Actor; modelSpec: Pick<DslModelSpec, 'fields'>; row: Record<string, any> }) {
+    const denied = this.deniedFields(actor, modelSpec, 'read');
+    if (!denied.size) return row;
+    const out = { ...row };
+    for (const field of denied) {
+      delete out[field];
+      delete out[`${field}_auto_name`];
+      const f = modelSpec.fields[field]!;
+      if (f.source && !f.multi) delete out[f.as || f.source];
+    }
+    return out;
   }
 }
-

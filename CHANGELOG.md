@@ -11,6 +11,7 @@ is in the "Breaking changes" list of its release.
 
 ### Added
 
+- Field rules. `access` on a field limits which roles read, create and update it. (#31)
 - A `request` service has one instance for each HTTP request, and a `job` service has
   one instance for each workflow execution. The factory reads the request or the event
   from `context`. (#29)
@@ -19,6 +20,10 @@ is in the "Breaking changes" list of its release.
 
 ### Breaking changes
 
+- `engine.init` throws for an unknown key or a wrong type in an `access` rule. Before,
+  the engine ignored it. (#31)
+- `AclEngine.pruneRead` takes `{ actor, modelSpec, row }`. Before, it returned the row
+  unchanged. (#31)
 - A read with `includeDepth` applies the ACL, RLS and response pipeline of each related
   model. A denied record is `null`, or is not in its array. (#34)
 - `<field>_auto_name` is `null` when the actor cannot read the related record. (#34)

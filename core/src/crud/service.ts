@@ -300,6 +300,36 @@ function pruneRowToDsl(spec: DslModelSpec, row: Record<string, any>): Record<str
   return out;
 }
 
+/** Rejects a client value for a field that the actor cannot write. */
+function assertFieldsAllowed(
+  actor: Actor,
+  spec: DslModelSpec,
+  action: 'create' | 'update',
+  values: Record<string, unknown>,
+): void {
+  const denied = [...new AclEngine().deniedFields(actor, spec, action)].filter((f) => f in values);
+  if (denied.length) throw fieldsDenied(denied);
+}
+
+function fieldsDenied(fields: string[]): CrudForbiddenError {
+  const e = new CrudForbiddenError('Field access denied');
+  (e as any).errors = Object.fromEntries(fields.map((f) => [f, 'Forbidden']));
+  return e;
+}
+
+/**
+ * The names that a query of this actor cannot use: each unreadable field, and its column.
+ * A filter or sort on such a field would tell its value.
+ */
+function unreadableNames(actor: Actor, spec: DslModelSpec): Set<string> {
+  const names = new AclEngine().deniedFields(actor, spec, 'read');
+  for (const field of [...names]) {
+    const column = spec.fields[field]?.columnName;
+    if (column) names.add(column);
+  }
+  return names;
+}
+
 function applyWriteGuard(args: { guard: any; payload: Record<string, unknown> }): Record<string, unknown> {
   const { guard } = args;
   const payload = { ...args.payload };
@@ -480,9 +510,10 @@ async function findToWhere(args: {
 
   const orParts: any[] = [{ auto_name: { [Op.iLike]: pattern } }];
 
+  const unreadable = args.enforce ? new AclEngine().deniedFields(actor, spec, 'read') : new Set<string>();
   for (const [field, f] of Object.entries(spec.fields || {})) {
     if (!f || typeof f !== 'object') continue;
-    if ((f as any).canfind !== true) continue;
+    if ((f as any).canfind !== true || unreadable.has(field)) continue;
     if (isVirtualField(f as any)) continue;
 
     if (isStringArrayField(f as any)) {
@@ -591,6 +622,15 @@ function buildIncludeGraph({
     const kind = String(assoc?.associationType || '');
     // The inverse side of a junction is not a field of this model, so the response drops it.
     if (kind === 'BelongsToMany' && !(isDslModelSpec(spec) && spec.fields[as])) continue;
+    // A relation of an unreadable field is not joined. A to-one alias differs from its field.
+    if (access && isDslModelSpec(spec)) {
+      const denied = new AclEngine().deniedFields(access.actor, spec, 'read');
+      const hidden = [...denied].some((name) => {
+        const f = spec.fields[name]!;
+        return as === (f.multi ? name : f.as || f.source);
+      });
+      if (hidden) continue;
+    }
     const child = assoc?.target;
     const modelKey = String(child?.name);
     const toMany = kind !== 'BelongsTo';
@@ -690,14 +730,19 @@ export class CrudService {
     rows: Array<Record<string, any>>,
     relations: IncludedRelation[],
   ): void {
-    if (args.options?.runPipelines === false || args.options?.runResponsePipeline === false) return;
+    const runPipelines = args.options?.runPipelines !== false && args.options?.runResponsePipeline !== false;
+    const enforce = args.options?.bypassAclRls !== true;
     const dsl = this.getDsl();
     const registry = this.getPipelineRegistry();
     const services = args.options?.services ?? this.pipelineServices();
     for (const { as, modelKey, toMany, children } of relations) {
       const respond = (row: Record<string, any>) => {
         this.runRelatedResponses(args, [row], children);
-        return this.pipelines.runPhase({
+        const spec = dsl[modelKey];
+        const prune = (out: any) =>
+          enforce && isDslModelSpec(spec) ? new AclEngine().pruneRead({ actor: args.actor, modelSpec: spec, row: out }) : out;
+        if (!runPipelines) return prune(row);
+        return prune(this.pipelines.runPhase({
           dsl,
           registrySpec: registry?.get?.(modelKey),
           action: toMany ? 'list' : 'read',
@@ -706,7 +751,7 @@ export class CrudService {
           actor: args.actor,
           input: row,
           services,
-        }).output;
+        }).output);
       };
       for (const row of rows) {
         const value = row[as];
@@ -823,6 +868,10 @@ export class CrudService {
         ...(q.find != null ? { find: String(q.find) } : {}),
       });
 
+      const unreadable = unreadableNames(args.actor, spec);
+      const used = [...ast.filters, ...ast.sort].map((x) => x.field).filter((f) => unreadable.has(f));
+      if (used.length) throw fieldsDenied(used);
+
       const whereParts: any[] = [];
       if (!ast.includeDeleted && (model as any).rawAttributes?.deleted) whereParts.push({ deleted: false });
       if (!ast.includeArchived && (model as any).rawAttributes?.archived) whereParts.push({ archived: false });
@@ -837,7 +886,9 @@ export class CrudService {
       const pk = getPrimaryKeyField(model);
       const limit = ast.limit;
       const offset = limit > 0 ? (ast.page - 1) * limit : undefined;
-      const order = sortToOrder(ast.sort, pk, spec);
+      // The default sort of the model skips the unreadable fields too.
+      const uiSort = (spec.ui?.sort || []).filter((tok) => !unreadable.has(String(tok).trim().replace(/^[+-]/, '')));
+      const order = sortToOrder(ast.sort, pk, { ...spec, ui: { ...spec.ui, sort: uiSort } });
 
       const { include, relations } = buildIncludeGraph({
         orm,
@@ -893,10 +944,11 @@ export class CrudService {
             input: r as any,
             services,
           }).output;
-          return pruneRowToDsl(spec, acl.pruneRead(piped));
+          return pruneRowToDsl(spec, acl.pruneRead({ actor: args.actor, modelSpec: spec, row: piped as any }));
         });
       } else {
-        outRows = rows.map((r) => pruneRowToDsl(spec, r as any));
+        const acl = new AclEngine();
+        outRows = rows.map((r) => pruneRowToDsl(spec, acl.pruneRead({ actor: args.actor, modelSpec: spec, row: r as any })));
       }
 
       return {
@@ -1021,6 +1073,7 @@ export class CrudService {
       const registry = this.getPipelineRegistry();
       const services = args.options?.services ?? this.pipelineServices();
 
+      assertFieldsAllowed(args.actor, spec, 'create', args.values);
       let payload = pruneUnknownPayload(spec, { ...args.values });
       const { body: normalizedBody, joinPayloads } = normalizePayloadMultiFields(spec, payload);
       payload = applyWriteGuard({ guard, payload: normalizedBody });
@@ -1122,7 +1175,7 @@ export class CrudService {
       });
       this.syncWorkflowRegistryFromRow({ modelKey: args.modelKey, before: null, after: row });
 
-      return acl.pruneRead(row);
+      return acl.pruneRead({ actor: args.actor, modelSpec: spec, row });
     }
 
     // bypass mode: no ACL/RLS; pipelines still optional
@@ -1283,7 +1336,7 @@ export class CrudService {
           services,
         }).output;
       }
-      const aclPruned = new AclEngine().pruneRead(outRow);
+      const aclPruned = new AclEngine().pruneRead({ actor: args.actor, modelSpec: spec, row: outRow as any });
       return pruneRowToDsl(spec, aclPruned);
     }
 
@@ -1371,6 +1424,7 @@ export class CrudService {
       const registry = this.getPipelineRegistry();
       const services = args.options?.services ?? this.pipelineServices();
 
+      assertFieldsAllowed(args.actor, spec, 'update', args.values);
       let payload = pruneUnknownPayload(spec, { ...args.values });
       const { body: normalizedBody, joinPayloads } = normalizePayloadMultiFields(spec, payload);
       payload = applyWriteGuard({ guard, payload: normalizedBody });
@@ -1461,7 +1515,7 @@ export class CrudService {
         await this.emitWorkflow({ modelKey: args.modelKey, action: 'update', before, after: row, actor: args.actor, origin: args.origin, originChain: args.originChain, parentEventId: args.parentEventId, transaction: t });
       });
       this.syncWorkflowRegistryFromRow({ modelKey: args.modelKey, before, after: row });
-      return pruneRowToDsl(spec, new AclEngine().pruneRead(row));
+      return pruneRowToDsl(spec, new AclEngine().pruneRead({ actor: args.actor, modelSpec: spec, row: row as any }));
     }
 
     // bypass
@@ -1592,7 +1646,7 @@ export class CrudService {
       if (!existing) throw new CrudNotFoundError('Not found');
       const { row, out } = await this.softDeleteWithEvent(args, existing);
       this.syncWorkflowRegistryFromRow({ modelKey: args.modelKey, before: row, after: null });
-      return pruneRowToDsl(spec, new AclEngine().pruneRead(out));
+      return pruneRowToDsl(spec, new AclEngine().pruneRead({ actor: args.actor, modelSpec: spec, row: out }));
     }
 
     const where = { [pk]: args.id } as any;

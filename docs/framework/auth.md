@@ -79,6 +79,7 @@ Declare the `password` field as `"save": false` in the DSL. It is a virtual fiel
 - `/auth/register` hashes the password with PBKDF2-SHA256 and writes the hash to `passwordHashField`. It ignores a `roles` value in the request body.
 - For CRUD writes, declare the `hashPassword` pipeline op in `create.beforePersist` and `update.beforePersist`: `{ "op": "custom", "name": "hashPassword" }`. The optional `args` are `from` (default `password`) and `to` (default `password_hash`). The auth router registers the op when `auth.local` is set, unless the app already registers `pipelines.custom.hashPassword`.
 - To keep the hash out of API responses, add `{ "op": "remove", "fields": ["password_hash"] }` to the `create`, `update`, `delete`, `read` and `list` response phases.
+- A field rule is the other way to hide the hash: `"access": { "read": [], "create": ["system"], "update": [] }`. The register route creates the user with the `system` role, so `system` needs `create`. A `read` limit on the roles field must include `system`, or the register token has no roles.
 - `/auth/login` finds the user with an exact match on `emailField`. That lookup runs no pipeline, so login can verify the hash when the response phases remove it.
 
 `enginehq init --auth` scaffolds a user model with this setup.

@@ -353,6 +353,9 @@ export class WorkflowRunner {
         const aclRes = acl.can({ actor: ctx.actor, modelKey: step.model, modelSpec, action: 'update' });
         if (!aclRes.allow) throw new WorkflowNonRetryableError(`ACL denied for db.update: ${aclRes.reason}`);
 
+        const denied = [...acl.deniedFields(ctx.actor, modelSpec, 'update')].filter((f) => f in set);
+        if (denied.length) throw new WorkflowNonRetryableError(`Field access denied for db.update: ${denied.join(', ')}`);
+
         const rls = createRlsEngine(config.rls, this.deps.services);
         const scope = rls.scope({ actor: ctx.actor, modelKey: step.model, action: 'update' });
         if (!scope.allow) throw new WorkflowNonRetryableError(`RLS denied for db.update: ${(scope as any).reason || 'denied'}`);

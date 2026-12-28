@@ -10,6 +10,13 @@ export type DslAccessSpec = {
   delete?: string[];
 };
 
+/** The rules of one field. An absent action follows the rule of the model. */
+export type DslFieldAccessSpec = {
+  read?: string[];
+  create?: string[];
+  update?: string[];
+};
+
 export type AclDecision =
   | { allow: true }
   | { allow: false; reason: string };
