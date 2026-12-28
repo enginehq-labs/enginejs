@@ -17,12 +17,12 @@ declare global {
 export function servicesMiddleware(registry: ServiceRegistry) {
   const resolveCtx: ResolveCtx = { scope: 'request' };
 
-  return (req: Request, _res: Response, next: NextFunction) => {
+  return (req: Request, res: Response, next: NextFunction) => {
     req.services = {
       get: <T>(name: string) => registry.resolve<T>(name, resolveCtx),
       has: (name: string) => registry.has(name),
     };
-    next();
+    registry.runInScope('request', { req, res }, () => next());
   };
 }
 
