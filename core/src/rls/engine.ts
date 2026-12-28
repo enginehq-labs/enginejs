@@ -1,5 +1,5 @@
 import type { Actor } from '../actors/types.js';
-import type { RlsConfig, RlsModelPolicy, RlsRuleSet } from './types.js';
+import type { RlsConfig, RlsCustomRule, RlsCustomRuleArgs, RlsModelPolicy, RlsRuleSet } from './types.js';
 import { RlsNotImplementedError } from './errors.js';
 import { andWhere, orWhere, type RlsWhere } from './where.js';
 
@@ -41,13 +41,28 @@ function bypassed(config: RlsConfig, actor: Actor): boolean {
   return false;
 }
 
-function evalRuleSetToWhere(ruleSet: RlsRuleSet, actor: Actor): RlsWhere | null {
+export type RlsCustomResolver = (name: string) => RlsCustomRule | undefined;
+
+type EvalCtx = RlsCustomRuleArgs & { resolveCustom: RlsCustomResolver | undefined };
+
+function evalCustom(name: string, { resolveCustom, ...args }: EvalCtx): RlsWhere | null {
+  const rule = resolveCustom?.(name);
+  if (!rule) throw new RlsNotImplementedError(`Missing custom RLS rule service: rls.custom.${name}`);
+  const where = rule(args);
+  if (typeof (where as any)?.then === 'function') {
+    throw new RlsNotImplementedError(`The custom RLS rule ${name} must be synchronous`);
+  }
+  return where ? { custom: { name, where } } : null;
+}
+
+function evalRuleSetToWhere(ruleSet: RlsRuleSet, ctx: EvalCtx): RlsWhere | null {
+  const { actor } = ctx;
   if ((ruleSet as any)?.anyOf) {
-    const parts = ((ruleSet as any).anyOf as RlsRuleSet[]).map((r) => evalRuleSetToWhere(r, actor));
+    const parts = ((ruleSet as any).anyOf as RlsRuleSet[]).map((r) => evalRuleSetToWhere(r, ctx));
     return orWhere(parts);
   }
   if ((ruleSet as any)?.allOf) {
-    const parts = ((ruleSet as any).allOf as RlsRuleSet[]).map((r) => evalRuleSetToWhere(r, actor));
+    const parts = ((ruleSet as any).allOf as RlsRuleSet[]).map((r) => evalRuleSetToWhere(r, ctx));
     if (parts.some((p) => !p)) return null;
     return andWhere(parts);
   }
@@ -76,9 +91,7 @@ function evalRuleSetToWhere(ruleSet: RlsRuleSet, actor: Actor): RlsWhere | null 
       },
     };
   }
-  if (r?.custom) {
-    throw new RlsNotImplementedError('RLS custom predicates are not implemented yet');
-  }
+  if (r?.custom) return evalCustom(String(r.custom), ctx);
 
   return null;
 }
@@ -89,7 +102,10 @@ function getPolicyForAction(policy: RlsModelPolicy | undefined, action: RlsActio
 }
 
 export class RlsEngine {
-  constructor(private readonly config: RlsConfig) {}
+  constructor(
+    private readonly config: RlsConfig,
+    private readonly resolveCustom?: RlsCustomResolver,
+  ) {}
 
   scope({ actor, modelKey, action }: { actor: Actor; modelKey: string; action: RlsAction }): RlsScopeResult {
     if (bypassed(this.config, actor)) return { kind: 'bypass', allow: true, where: null };
@@ -98,7 +114,7 @@ export class RlsEngine {
     const ruleSet = getPolicyForAction(modelPolicy, action);
     if (!ruleSet) return { kind: 'unscoped', allow: true, where: null };
 
-    const where = evalRuleSetToWhere(ruleSet, actor);
+    const where = evalRuleSetToWhere(ruleSet, { actor, modelKey, action, resolveCustom: this.resolveCustom });
     if (!where) return { kind: 'denied', allow: false, where: null, reason: 'RLS denied' };
     return { kind: 'scoped', allow: true, where };
   }
@@ -121,7 +137,7 @@ export class RlsEngine {
     if (!ruleSet) return { kind: 'unscoped', allow: true, mode: 'none', enforced: {} };
 
     const mode = ((ruleSet as any)?.writeMode as 'enforce' | 'validate' | undefined) ?? 'validate';
-    const where = evalRuleSetToWhere(ruleSet, actor);
+    const where = evalRuleSetToWhere(ruleSet, { actor, modelKey, action, resolveCustom: this.resolveCustom });
     if (!where) {
       return { kind: 'denied', allow: false, mode: 'deny', enforced: {}, reason: 'RLS denied' };
     }

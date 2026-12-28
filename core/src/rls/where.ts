@@ -1,5 +1,8 @@
 export type RlsWhere =
-  | { eq: { field: string; value: string | number } }
+  | { eq: { field: string; value: string | number | boolean } }
+  | { in: { field: string; values: Array<string | number | boolean> } }
+  // The engine makes this node from a custom rule, so that writes check the written row.
+  | { custom: { name: string; where: RlsWhere } }
   | {
       via: {
         subject: string;
@@ -22,4 +25,21 @@ export function orWhere(parts: Array<RlsWhere | null | undefined>): RlsWhere | n
   if (!xs.length) return null;
   if (xs.length === 1) return xs[0]!;
   return { or: xs };
+}
+
+/** True when a field guard cannot check the filter, so a write must select the written row. */
+export function whereNeedsRowCheck(where: RlsWhere | null | undefined): boolean {
+  if (!where) return false;
+  if ('via' in where || 'custom' in where) return true;
+  if ('and' in where) return where.and.some(whereNeedsRowCheck);
+  if ('or' in where) return where.or.some(whereNeedsRowCheck);
+  return false;
+}
+
+export function whereHasCustom(where: RlsWhere | null | undefined): boolean {
+  if (!where) return false;
+  if ('custom' in where) return true;
+  if ('and' in where) return where.and.some(whereHasCustom);
+  if ('or' in where) return where.or.some(whereHasCustom);
+  return false;
 }

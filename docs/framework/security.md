@@ -28,6 +28,7 @@ Actors in EngineJS can hold multiple "subjects". `actor.subjects` is a map keyed
 The `RlsEngine` generates abstract "where" clauses that are transformed into Sequelize predicates.
 - **Field rule `{ subject, field }`:** Matches the subject ID of the actor to a field (e.g., `customer_id = 42`).
 - **`via` rule (Join Paths):** Scopes access through a chain of relationships. The engine generates a `WHERE <primary key> IN (SELECT ...)` subquery that follows the path. It checks the `deleted` and `archived` flags on each model that has those columns. `engine.init` throws when a chain is empty, does not start at the policy model, has a step that does not start where the previous step ends, or uses an unknown model. If a chain still cannot convert at request time, the filter matches no row.
+- **`custom` rule `{ custom: name }`:** A predicate of the application gives the filter. See "Custom RLS rules".
 - **`anyOf` / `allOf`:** Logical combinators for building complex policies. `anyOf` ignores branches where the required subject is missing from the actor.
 
 ### RLS Write Guards (Create/Update)
@@ -35,6 +36,33 @@ For create and update, RLS operates in one of two modes. The default is `validat
 - **`enforce`:** The system overwrites the protected fields with the actor's subject IDs. A value from the client is replaced with no error. Only `{ subject, field }` rules add fields. The guard runs before the pipeline phases and again after `beforePersist`, so a pipeline op cannot change a protected field.
 - **`validate`:** The system checks each protected field that the payload contains, with strict equality, before and after the pipeline phases. A missing field passes and is not filled in. A mismatch denies the request.
 - **`via` rules:** A `via` rule protects no field. On create and update, the system selects the written row with the `via` subquery inside the write transaction. If the row is out of scope, the write rolls back and the request is denied.
+
+### Custom RLS rules
+A `{ "custom": "myTeams" }` rule reads the service `rls.custom.myTeams`. The service is a predicate that gets `{ actor, modelKey, action }`. Register it in `pipeline/ops.ts` or in `registerServices` of a plugin:
+
+```ts
+engine.services.register('rls.custom.myTeams', 'singleton', () => ({ actor }) => ({
+  in: { field: 'team', values: actor.claims.teams as string[] },
+}));
+```
+
+The predicate returns a filter, or `null` to deny:
+
+| Filter | Selects |
+|---|---|
+| `{ eq: { field, value } }` | rows where the field has the value |
+| `{ in: { field, values } }` | rows where the field has one of the values |
+| `{ and: [...] }` / `{ or: [...] }` | a combination of filters |
+| `{ via: { subject, subjectId, chain } }` | rows that a join path reaches |
+
+- The predicate must be synchronous. Put the data that it needs in the actor.
+- The filter limits reads and deletes. On create, the written row must match the filter. On update and on a workflow `db.update` step, the old row and the new row must match it.
+- A custom rule protects no field, so `writeMode: "enforce"` fills nothing.
+- A missing service fails the request, not `engine.init`.
+- An empty `and` list selects every row.
+
+### Policy validation
+`engine.init` throws for a policy on an unknown model or an unknown action. It also throws for a rule that does not have exactly one of these forms: `subject` with `field`, `subject` with `via`, `custom`, `anyOf` or `allOf`.
 
 ### Related records
 A related record follows the ACL and RLS of its own model:

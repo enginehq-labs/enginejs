@@ -3,7 +3,9 @@ import type { Model, ModelStatic } from 'sequelize';
 import type { Actor } from '../actors/types.js';
 import type { EngineConfig } from '../config/types.js';
 import { AclEngine } from '../acl/engine.js';
-import { RlsEngine } from '../rls/engine.js';
+import type { RlsEngine } from '../rls/engine.js';
+import { createRlsEngine } from '../rls/fromServices.js';
+import { whereNeedsRowCheck } from '../rls/where.js';
 import { rlsWhereToSequelize } from '../rls/toSequelizeWhere.js';
 import type { RlsWhere } from '../rls/where.js';
 import type { OrmInitResult } from '../orm/types.js';
@@ -316,19 +318,11 @@ function applyWriteGuard(args: { guard: any; payload: Record<string, unknown> })
   return payload;
 }
 
-function whereHasVia(where: RlsWhere | null | undefined): boolean {
-  if (!where) return false;
-  if ('via' in where) return true;
-  if ('and' in where) return where.and.some(whereHasVia);
-  if ('or' in where) return where.or.some(whereHasVia);
-  return false;
-}
-
 /**
- * A via rule guards no field, so the written row is selected with the via subquery.
- * The count runs in the write transaction, and the throw rolls the write back.
+ * A via or custom rule guards no field, so the written row is selected with the rule
+ * filter. The count runs in the write transaction, and the throw rolls the write back.
  */
-async function assertWriteInViaScope(args: {
+async function assertWriteInScope(args: {
   orm: OrmInitResult;
   model: ModelStatic<Model>;
   modelKey: string;
@@ -336,7 +330,7 @@ async function assertWriteInViaScope(args: {
   where: RlsWhere | null;
   transaction: any;
 }): Promise<void> {
-  if (!whereHasVia(args.where)) return;
+  if (!whereNeedsRowCheck(args.where)) return;
   const pk = getPrimaryKeyField(args.model);
   const { Op } = getSequelizeLib(args.orm);
   const count = await (args.model as any).count({
@@ -813,7 +807,7 @@ export class CrudService {
       const aclRes = acl.can({ actor: args.actor, modelKey: args.modelKey, modelSpec: spec, action: 'read' });
       if (!aclRes.allow) throw new CrudForbiddenError(aclRes.reason || 'ACL denied');
 
-      const rls = new RlsEngine(config.rls);
+      const rls = createRlsEngine(config.rls, this.deps.services);
       const scope = rls.scope({ actor: args.actor, modelKey: args.modelKey, action: 'list' });
       if (!scope.allow) throw new CrudForbiddenError((scope as any).reason || 'RLS denied');
 
@@ -1018,7 +1012,7 @@ export class CrudService {
       const aclRes = acl.can({ actor: args.actor, modelKey: args.modelKey, modelSpec: spec, action: 'create' });
       if (!aclRes.allow) throw new CrudForbiddenError(aclRes.reason || 'ACL denied');
 
-      const rls = new RlsEngine(config.rls);
+      const rls = createRlsEngine(config.rls, this.deps.services);
       const guard = rls.writeGuard({ actor: args.actor, modelKey: args.modelKey, action: 'create' });
       if (!guard.allow) throw new CrudForbiddenError((guard as any).reason || 'RLS denied');
       const writeScope = rls.scope({ actor: args.actor, modelKey: args.modelKey, action: 'create' });
@@ -1084,7 +1078,7 @@ export class CrudService {
           transaction: t,
         });
 
-        await assertWriteInViaScope({
+        await assertWriteInScope({
           orm,
           model,
           modelKey: args.modelKey,
@@ -1242,7 +1236,7 @@ export class CrudService {
       const aclRes = acl.can({ actor: args.actor, modelKey: args.modelKey, modelSpec: spec, action: 'read' });
       if (!aclRes.allow) throw new CrudForbiddenError(aclRes.reason || 'ACL denied');
 
-      const rls = new RlsEngine(config.rls);
+      const rls = createRlsEngine(config.rls, this.deps.services);
       const scope = rls.scope({ actor: args.actor, modelKey: args.modelKey, action: 'read' });
       if (!scope.allow) throw new CrudForbiddenError((scope as any).reason || 'RLS denied');
 
@@ -1355,7 +1349,7 @@ export class CrudService {
       const aclRes = acl.can({ actor: args.actor, modelKey: args.modelKey, modelSpec: spec, action: 'update' });
       if (!aclRes.allow) throw new CrudForbiddenError(aclRes.reason || 'ACL denied');
 
-      const rls = new RlsEngine(config.rls);
+      const rls = createRlsEngine(config.rls, this.deps.services);
       const scope = rls.scope({ actor: args.actor, modelKey: args.modelKey, action: 'update' });
       if (!scope.allow) throw new CrudForbiddenError((scope as any).reason || 'RLS denied');
 
@@ -1433,7 +1427,7 @@ export class CrudService {
           transaction: t,
         });
 
-        await assertWriteInViaScope({ orm, model, modelKey: args.modelKey, id: args.id, where: scope.where, transaction: t });
+        await assertWriteInScope({ orm, model, modelKey: args.modelKey, id: args.id, where: scope.where, transaction: t });
 
         if (runPipelines) {
           row = this.pipelines.runPhase({
@@ -1583,7 +1577,7 @@ export class CrudService {
       const aclRes = acl.can({ actor: args.actor, modelKey: args.modelKey, modelSpec: spec, action: 'delete' });
       if (!aclRes.allow) throw new CrudForbiddenError(aclRes.reason || 'ACL denied');
 
-      const rls = new RlsEngine(config.rls);
+      const rls = createRlsEngine(config.rls, this.deps.services);
       const scope = rls.scope({ actor: args.actor, modelKey: args.modelKey, action: 'delete' });
       if (!scope.allow) throw new CrudForbiddenError((scope as any).reason || 'RLS denied');
 

@@ -1,3 +1,6 @@
+import type { Actor } from '../actors/types.js';
+import type { RlsWhere } from './where.js';
+
 export type SubjectConfig = {
   model: string;
   idClaims: string[];
@@ -45,6 +48,18 @@ export type RlsRule =
   | {
       custom: string;
     };
+
+export type RlsCustomRuleArgs = {
+  actor: Actor;
+  modelKey: string;
+  action: 'list' | 'read' | 'create' | 'update' | 'delete';
+};
+
+/**
+ * The predicate of a `{ custom: name }` rule. It returns the filter that selects the rows
+ * of the actor, or `null` to deny. It must be synchronous.
+ */
+export type RlsCustomRule = (args: RlsCustomRuleArgs) => RlsWhere | null;
 
 export type RlsWriteRuleSet = RlsRuleSet & {
   writeMode?: 'enforce' | 'validate';

@@ -15,6 +15,7 @@ export * from './rls/engine.js';
 export * from './rls/where.js';
 export * from './rls/toSequelizeWhere.js';
 export * from './rls/errors.js';
+export * from './rls/fromServices.js';
 export * from './observability/types.js';
 export * from './observability/context.js';
 export * from './observability/logManager.js';
