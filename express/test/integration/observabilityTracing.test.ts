@@ -299,13 +299,23 @@ test('docker postgres: end-to-end tracing (HTTP -> DB -> Workflow)', async (t) =
     const outRow = await outbox.findOne({ where: { model: 'post', action: 'create' }, raw: true });
     assert.equal(outRow.trace_id, customTraceId, 'Outbox row should have trace_id stored');
 
-    // 5. SQL comment propagation is NOT asserted.
-    // initSequelizeModelsFromDsl sets `options.comment = traceId=...` on its hooks,
-    // but the comment does not reach the logged SQL. This was previously annotated
-    // as a SQLite dialect limitation; it reproduces on Postgres too, so the cause is
-    // the instrumentation, not the dialect. Left unasserted until that is fixed.
-    // const traceSql = sqlLogs.filter((sql) => sql.includes(`traceId=${customTraceId}`));
-    // assert.ok(traceSql.length > 0, 'Should have SQL queries with traceId comment');
+    // 5. Verify the traceId SQL comment
+    const traceSql = sqlLogs.filter((sql) => sql.includes(`/* traceId=${customTraceId} */`));
+    assert.ok(traceSql.some((sql) => /INSERT INTO "post"/.test(sql)), 'The INSERT should have the traceId comment');
+    assert.ok(traceSql.some((sql) => /INSERT INTO "workflow_events_outbox"/.test(sql)), 'The outbox INSERT should have the traceId comment');
+
+    // 6. An unsafe request id does not go into the SQL. The request still succeeds.
+    const unsafeTraceId = 'x*/ DROP TABLE post; /*';
+    const before = sqlLogs.length;
+    const res2 = await request(`${url}/api/crud/post`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-request-id': unsafeTraceId },
+      body: JSON.stringify({ title: 'Unsafe trace id' }),
+    });
+    assert.equal(res2.status, 201);
+    const newSql = sqlLogs.slice(before);
+    assert.ok(newSql.some((sql) => /INSERT INTO "post"/.test(sql)));
+    assert.ok(newSql.every((sql) => !sql.includes('traceId=')), 'An unsafe traceId should not reach the SQL');
 
   } finally {
     close();

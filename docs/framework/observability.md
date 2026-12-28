@@ -62,7 +62,7 @@ Every HTTP request is assigned a unique `traceId`.
 2.  **Propagation:** The `traceId` is stored in an `AsyncLocalStorage` context (`RequestContext`) during the request lifecycle.
 3.  **Automatic Inclusion:** The logger automatically includes the current `traceId` in every log message via a Pino mixin.
 4.  **Workflow Correlation:** When an event is emitted to the workflow outbox, the current `traceId` is stored with it. The Workflow Runner then restores this `traceId` in the `RequestContext` before executing the workflow.
-5.  **Database Correlation:** Not working today. The Sequelize hooks set a `traceId` comment option, but the comment does not reach the SQL (issue #11). SQL logging is also off unless `db.logging` is set.
+5.  **Database Correlation:** In a request context, the engine adds the `/* traceId=<id> */` comment to the end of each SQL statement. The comment goes before a final semicolon. The engine adds the comment only when the `traceId` has 1 to 128 characters from `A-Z`, `a-z`, `0-9`, `_`, `.` and `-`. For a different `traceId`, the SQL has no comment. SQL logging is off unless `db.logging` is set.
 
 ## Configuration
 
