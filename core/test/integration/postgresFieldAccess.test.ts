@@ -71,6 +71,8 @@ test('docker postgres: field rules limit responses, queries and writes', async (
   const services = engine.services;
   const db = services.resolve<any>('db', { scope: 'singleton' });
   t.after(() => db.close());
+  // A new container restarts Postgres once. Wait until it accepts TCP connections.
+  await waitFor(() => db.authenticate(), 30_000);
   await db.sync({ force: true });
   const crud = services.resolve<any>('crudService', { scope: 'singleton' });
   const actorWith = (role: string) => ({ isAuthenticated: true, roles: [role], claims: {}, subjects: {} });

@@ -57,6 +57,8 @@ test('docker postgres: a custom RLS rule limits reads and writes', async (t) => 
   const services = engine.services;
   const db = services.resolve<any>('db', { scope: 'singleton' });
   t.after(() => db.close());
+  // A new container restarts Postgres once. Wait until it accepts TCP connections.
+  await waitFor(() => db.authenticate(), 30_000);
   await db.sync({ force: true });
   const notes = services.resolve<any>('orm', { scope: 'singleton' }).models.note;
   await notes.bulkCreate([{ title: 'a', team: 'red' }, { title: 'b', team: 'blue' }]);
