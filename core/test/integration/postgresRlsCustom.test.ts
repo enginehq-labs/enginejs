@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { createEngine } from '../../src/engine/createEngine.js';
+import { dockerAvailable, ensureDockerImage, getSharedPgPort, ensurePgDatabase, waitFor } from './helpers/dockerPostgres.js';
+
+test('docker postgres: a custom RLS rule limits reads and writes', async (t) => {
+  if (!dockerAvailable()) return t.skip('Docker not available');
+
+  const image = process.env.ENGINEJS_TEST_PG_IMAGE || 'postgres:16-alpine';
+  if (!ensureDockerImage(image)) {
+    return t.skip(`Docker image not available: ${image} (pre-pull it, or set ENGINEJS_DOCKER_PULL=1)`);
+  }
+
+  const password = 'enginejs';
+  const dbName = 'enginejs_rls_custom';
+  const port = getSharedPgPort(image, password);
+  const url = `postgres://postgres:${password}@127.0.0.1:${port}/${dbName}`;
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'enginejs-rls-custom-'));
+  const modelsDir = path.join(root, 'models');
+  const metaDir = path.join(root, 'meta');
+  fs.mkdirSync(modelsDir, { recursive: true });
+  fs.mkdirSync(metaDir, { recursive: true });
+  const id = { type: 'int', primary: true, autoIncrement: true };
+  const all = ['member'];
+  const write = (dir: string, name: string, spec: unknown) =>
+    fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify({ [name]: spec }));
+  write(metaDir, 'dsl', { fields: { id, hash: { type: 'string' }, dsl: { type: 'jsonb' } }, access: {} });
+  write(metaDir, 'workflow_events_outbox', {
+    fields: { id, model: { type: 'string' }, action: { type: 'string' }, status: { type: 'string' } },
+    access: {},
+  });
+  write(modelsDir, 'note', {
+    fields: { id, title: { type: 'string' }, team: { type: 'string' } },
+    access: { read: all, create: all, update: all, delete: all },
+  });
+
+  const myTeams = { custom: 'myTeams' };
+  const engine = createEngine({
+    app: { name: 't', env: 'test' },
+    db: { url },
+    dsl: { fragments: { modelsDir, metaDir } },
+    auth: { jwt: { accessSecret: 'x'.repeat(32), accessTtl: '1h' }, sessions: { enabled: false, refreshTtlDays: 30, refreshRotate: true } },
+    acl: {},
+    rls: { subjects: {}, policies: { note: { list: myTeams, read: myTeams, create: myTeams, update: myTeams, delete: myTeams } } },
+  });
+  engine.services.register('rls.custom.myTeams', 'singleton', () => ({ actor }: any) => ({
+    in: { field: 'team', values: actor.claims.teams },
+  }));
+
+  ensurePgDatabase(dbName);
+  await waitFor(() => engine.init(), 30_000);
+  const services = engine.services;
+  const db = services.resolve<any>('db', { scope: 'singleton' });
+  t.after(() => db.close());
+  await db.sync({ force: true });
+  const notes = services.resolve<any>('orm', { scope: 'singleton' }).models.note;
+  await notes.bulkCreate([{ title: 'a', team: 'red' }, { title: 'b', team: 'blue' }]);
+
+  const crud = services.resolve<any>('crudService', { scope: 'singleton' });
+  const actor = { isAuthenticated: true, roles: ['member'], claims: { teams: ['red'] }, subjects: {} };
+  const titles = async () => (await notes.findAll({ order: [['id', 'ASC']], raw: true })).map((n: any) => `${n.title}:${n.team}`);
+  const args = { actor, modelKey: 'note' };
+
+  assert.deepEqual((await crud.list(args)).rows.map((r: any) => r.title), ['a']);
+  await assert.rejects(crud.read({ ...args, id: 2 }), /Not found/);
+  await assert.rejects(crud.update({ ...args, id: 2, values: { title: 'z' } }), /Not found/);
+  await assert.rejects(crud.delete({ ...args, id: 2 }), /Not found/);
+  await assert.rejects(crud.create({ ...args, values: { title: 'c', team: 'blue' } }), /RLS write guard/);
+  await assert.rejects(crud.update({ ...args, id: 1, values: { team: 'blue' } }), /RLS write guard/);
+  assert.deepEqual(await titles(), ['a:red', 'b:blue']);
+
+  // A workflow db.update step obeys the rule for the old row and for the new row.
+  const runner = services.resolve<any>('workflowRunner', { scope: 'singleton' });
+  const step = (set: Record<string, unknown>, idValue: number) =>
+    (runner as any).runStep(
+      { op: 'db.update', model: 'note', where: { field: 'id', value: idValue }, set },
+      { event: {}, actor },
+    );
+  await assert.rejects(step({ title: 'z' }, 2), /updated 0 rows/);
+  await assert.rejects(step({ team: 'blue' }, 1), /RLS write guard/);
+  assert.deepEqual(await titles(), ['a:red', 'b:blue']);
+  await step({ title: 'a2' }, 1);
+  assert.deepEqual(await titles(), ['a2:red', 'b:blue']);
+});

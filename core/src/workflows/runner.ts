@@ -4,12 +4,12 @@ import { RequestContext } from '../observability/context.js';
 import type { Actor } from '../actors/types.js';
 import type { EngineConfig } from '../config/types.js';
 import { AclEngine } from '../acl/engine.js';
-import { RlsEngine } from '../rls/engine.js';
+import { createRlsEngine } from '../rls/fromServices.js';
 import type { ServiceRegistry } from '../services/types.js';
 import type { WorkflowRegistry } from '../services/types.js';
 import type { WorkflowOutboxEvent, WorkflowOutboxStatus, WorkflowRunState } from './types.js';
 import type { WorkflowSpec, WorkflowStep, WorkflowValue } from './spec.js';
-import type { RlsWhere } from '../rls/where.js';
+import { whereHasCustom, type RlsWhere } from '../rls/where.js';
 import { rlsWhereToSequelize } from '../rls/toSequelizeWhere.js';
 import { CrudService } from '../crud/service.js';
 import type { Logger } from '../observability/types.js';
@@ -353,7 +353,7 @@ export class WorkflowRunner {
         const aclRes = acl.can({ actor: ctx.actor, modelKey: step.model, modelSpec, action: 'update' });
         if (!aclRes.allow) throw new WorkflowNonRetryableError(`ACL denied for db.update: ${aclRes.reason}`);
 
-        const rls = new RlsEngine(config.rls);
+        const rls = createRlsEngine(config.rls, this.deps.services);
         const scope = rls.scope({ actor: ctx.actor, modelKey: step.model, action: 'update' });
         if (!scope.allow) throw new WorkflowNonRetryableError(`RLS denied for db.update: ${(scope as any).reason || 'denied'}`);
 
@@ -378,8 +378,25 @@ export class WorkflowRunner {
         const where = parts.length === 1 ? parts[0]! : { [Op.and]: parts.filter(Boolean) };
 
         const safeSet = safeFields(m, set);
-        const [count] = await (m as any).update(safeSet, { where });
-        if (Number(count || 0) === 0) throw new WorkflowNonRetryableError(`db.update updated 0 rows (scoped or not found)`);
+        const notUpdated = () => new WorkflowNonRetryableError(`db.update updated 0 rows (scoped or not found)`);
+        const ruleWhere = (scope as any).where as RlsWhere | null;
+        if (!whereHasCustom(ruleWhere)) {
+          const [count] = await (m as any).update(safeSet, { where });
+          if (Number(count || 0) === 0) throw notUpdated();
+          return;
+        }
+
+        // A custom rule also checks the new rows, so a step cannot move a row out of the scope.
+        const pk = String((m as any).primaryKeyAttribute || 'id');
+        const inScope = rlsWhereToSequelize({ sequelize: this.deps.sequelize, models: this.deps.models } as any, step.model, ruleWhere);
+        await this.deps.sequelize.transaction(async (transaction) => {
+          const rows = (await (m as any).findAll({ attributes: [pk], where, raw: true, transaction, lock: transaction.LOCK.UPDATE })) as any[];
+          if (!rows.length) throw notUpdated();
+          const ids = { [pk]: rows.map((row) => row[pk]) };
+          await (m as any).update(safeSet, { where: ids, transaction });
+          const count = await (m as any).count({ where: { [Op.and]: [ids, inScope] }, transaction });
+          if (Number(count) !== rows.length) throw new WorkflowNonRetryableError(`RLS write guard mismatch for db.update: ${step.model}`);
+        });
         return;
       }
 

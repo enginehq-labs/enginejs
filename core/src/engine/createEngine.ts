@@ -8,7 +8,7 @@ import { ENGINEJS_DEFAULT_DSL_SCHEMA } from '../dsl/schema.js';
 import { PipelineEngine } from '../pipelines/engine.js';
 import { initSequelizeModelsFromDsl } from '../orm/sequelizeAdapter.js';
 import type { OrmInitResult } from '../orm/types.js';
-import { RlsEngine } from '../rls/engine.js';
+import { createRlsEngine } from '../rls/fromServices.js';
 import { validateRlsPolicies } from '../rls/validate.js';
 import { DefaultServiceRegistry } from '../services/DefaultServiceRegistry.js';
 import { DefaultPipelineRegistry } from '../services/DefaultPipelineRegistry.js';
@@ -73,7 +73,7 @@ export function createEngine(config: EngineConfig): EngineRuntime {
     return orm.models;
   });
   services.register('acl', 'singleton', () => new AclEngine());
-  services.register('rls', 'singleton', () => new RlsEngine(config.rls));
+  services.register('rls', 'singleton', () => createRlsEngine(config.rls, services));
   services.register('pipelineEngine', 'singleton', () => new PipelineEngine({ getModelSpec: getModelSpecFromDsl }));
   services.register('workflowEngine', 'singleton', () => {
     if (!orm) throw new Error('Workflow engine requires ORM (call engine.init())');
