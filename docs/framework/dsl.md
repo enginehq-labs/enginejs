@@ -82,6 +82,7 @@ EngineJS provides powerful querying capabilities out-of-the-box for listing oper
 The `includeDepth` query parameter recursively expands every association of the model, including `BelongsTo` and both sides of junction `belongsToMany` associations.
 
 - By default `includeDepth=0`. The response holds scalar values, plus junction ID arrays and `<field>_auto_name` keys.
+- A joined object follows the ACL, RLS and response pipeline of its model. See "Related records" in `security.md`.
 - Setting `includeDepth=1` automatically attaches the joined objects alongside their ID references. A junction field holds an array of joined objects instead of IDs, and `<field>_auto_name` keys are not added (e.g. for `company_id` with `source: "company"`, the nested key is the field `as` value, or else `company`).
 - Settings like `includeDepth=2` traverses deeper relations (e.g. `user` -> `company` -> `location`). `list` and `read` cap the depth at 10.
 

@@ -64,6 +64,17 @@ The predicate returns a filter, or `null` to deny:
 ### Policy validation
 `engine.init` throws for a policy on an unknown model or an unknown action. It also throws for a rule that does not have exactly one of these forms: `subject` with `field`, `subject` with `via`, `custom`, `anyOf` or `allOf`.
 
+### Related records
+A related record follows the ACL and RLS of its own model:
+
+| Data | RLS action | Denied result |
+|---|---|---|
+| `includeDepth`, to-one relation | `read` | `null` |
+| `includeDepth`, to-many relation | `list` | the record is not in the array |
+| `<field>_auto_name` | `read` | `null` |
+
+ACL uses `read` in each case. Each joined record also runs the `response` pipeline of its model: `read` for a to-one relation, `list` for a to-many relation. A `bypassAclRls` call skips ACL and RLS on related records too, and the pipelines still run.
+
 ### Bypassing RLS
 RLS can be bypassed based on:
 - **Roles:** Defined in the global RLS config (e.g., `super_admin`).
