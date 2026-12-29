@@ -59,7 +59,7 @@ async function startEngineJsApp(cwd = process.cwd()): Promise<void> {
     registry: workflows,
   });
 
-  const resolveActor = createActorResolver(cfg);
+  const resolveActor = createActorResolver(cfg, engine.services);
 
   const app = await createEngineExpressApp(engine, {
     ...(resolveActor ? { resolveActor } : {}),

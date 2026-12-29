@@ -86,6 +86,22 @@ export function resolveSessionStore(args: {
   config: EngineConfig;
   services: ServiceRegistry;
 }): { store: AuthSessionStore; kind: string } {
+  // One store for each registry. The auth routes and the actor resolver must read the
+  // same sessions, also when the sessions are in memory.
+  let resolved = sessionStores.get(args.services);
+  if (!resolved) {
+    resolved = createSessionStore(args);
+    sessionStores.set(args.services, resolved);
+  }
+  return resolved;
+}
+
+const sessionStores = new WeakMap<ServiceRegistry, { store: AuthSessionStore; kind: string }>();
+
+function createSessionStore(args: {
+  config: EngineConfig;
+  services: ServiceRegistry;
+}): { store: AuthSessionStore; kind: string } {
   const { config, services } = args;
   const cfg = config.auth.sessions;
 
@@ -158,6 +174,29 @@ export function createBuiltinAuthRouter(opts: {
     services.register('pipelines.custom.hashPassword', 'singleton', () => hashPasswordOp);
   }
 
+  /**
+   * Reads one live user row. It is a direct lookup, not a list query: it matches the
+   * exact value, and it skips the response pipeline, so the hash stays readable.
+   */
+  async function findUser(field: string, value: unknown): Promise<Record<string, unknown> | null> {
+    const userModel = services.resolve<any>('orm', { scope: 'singleton' }).models[cfg.userModel];
+    const where: Record<string, unknown> = { [field]: value };
+    if (userModel.rawAttributes?.deleted) where.deleted = false;
+    if (userModel.rawAttributes?.archived) where.archived = false;
+    return (await userModel.findOne({ where, raw: true })) as Record<string, unknown> | null;
+  }
+
+  function signAccessToken(user: Record<string, unknown>, sessionId: string): string {
+    const actor = buildActor(user, cfg);
+    if (cfg.buildClaims) Object.assign(actor.claims, cfg.buildClaims(user));
+    actor.sessionId = sessionId;
+    return signActorAccessTokenHS256({
+      actor,
+      secret: jwtCfg.accessSecret,
+      ttlSeconds: parseTtlSeconds(jwtCfg.accessTtl),
+    });
+  }
+
   // ── POST /auth/register ──────────────────────────────────────────────────
   router.post('/register', async (req, res) => {
     try {
@@ -217,13 +256,7 @@ export function createBuiltinAuthRouter(opts: {
       // parsed but never applied, so every user came back and the newest row was
       // checked, and 'filters' interprets commas and '*' in the caller's input.
       // A direct lookup also skips the response pipeline, so the hash stays readable.
-      const orm       = services.resolve<any>('orm', { scope: 'singleton' });
-      const userModel = orm.models[cfg.userModel];
-      const where: Record<string, unknown> = { [cfg.emailField]: email };
-      if (userModel.rawAttributes?.deleted) where.deleted = false;
-      if (userModel.rawAttributes?.archived) where.archived = false;
-
-      const user       = (await userModel.findOne({ where, raw: true })) as Record<string, unknown> | null;
+      const user       = await findUser(cfg.emailField, email);
       const storedHash = user?.[cfg.passwordHashField] as string | undefined;
 
       if (!user || !storedHash || !verifyPasswordHash(plain, storedHash)) {
@@ -252,13 +285,30 @@ export function createBuiltinAuthRouter(opts: {
 
   // ── POST /auth/refresh ───────────────────────────────────────────────────
   router.post('/refresh', async (req, res) => {
+    const { refreshToken } = (req.body ?? {}) as { refreshToken?: string };
+    if (!refreshToken) return res.fail({ code: 400, message: 'refreshToken required' });
+    const denied = () => res.fail({ code: 401, message: 'Invalid or expired refresh token' });
+
+    let record;
     try {
-      const { refreshToken } = req.body as { refreshToken?: string };
-      if (!refreshToken) return res.fail({ code: 400, message: 'refreshToken required' });
-      const { refreshToken: nextToken, refreshExpiresAt } = await sessions.rotateRefreshToken(refreshToken);
-      return res.ok({ refreshToken: nextToken, refreshExpiresAt });
+      ({ record } = await sessions.verifyRefreshToken(refreshToken));
     } catch {
-      return res.fail({ code: 401, message: 'Invalid or expired refresh token' });
+      return denied();
+    }
+
+    try {
+      // Read the user again, so that a deleted user gets no token and new roles apply.
+      const user = record.subject_model === cfg.userModel ? await findUser('id', record.subject_id) : null;
+      if (!user) {
+        await sessions.revokeSession(record.id);
+        return denied();
+      }
+      const { sid, refreshToken: nextToken, refreshExpiresAt } = await sessions.rotateRefreshToken(refreshToken);
+      const accessToken = signAccessToken(user, sid);
+      return res.ok({ accessToken, refreshToken: nextToken, refreshExpiresAt });
+    } catch (e: unknown) {
+      // A fault of the server is not a bad token, so the client keeps its session.
+      return sendError(req, res, e);
     }
   });
 

@@ -304,4 +304,29 @@ test('docker postgres: enginehq init --auth produces a working and safe auth app
     assert.equal((await call(base, 'POST', '/auth/logout', { token: accessToken, body: {} })).status, 200);
     assert.equal((await call(base, 'POST', '/auth/refresh', { body: { refreshToken } })).status, 401);
   });
+
+  await t.test('logout ends the access token too (#46)', async () => {
+    const { accessToken } = (await call(base, 'POST', '/auth/login', { body: ada })).body.data;
+    assert.equal((await call(base, 'GET', '/auth/me', { token: accessToken })).body.data.isAuthenticated, true);
+    await call(base, 'POST', '/auth/logout', { token: accessToken, body: {} });
+    assert.equal((await call(base, 'GET', '/auth/me', { token: accessToken })).body.data.isAuthenticated, false);
+  });
+
+  await t.test('refresh returns an access token with the current roles (#45)', async () => {
+    const login = (await call(base, 'POST', '/auth/login', { body: ada })).body.data;
+    const res = await call(base, 'POST', '/auth/refresh', { body: { refreshToken: login.refreshToken } });
+    assert.equal(res.status, 200);
+    const me = await call(base, 'GET', '/auth/me', { token: res.body.data.accessToken });
+    assert.equal(me.body.data.isAuthenticated, true);
+    assert.deepEqual(me.body.data.roles, ['admin']);
+    assert.equal(Number(me.body.data.subjects.user.id), adaUserId);
+  });
+
+  await t.test('refresh denies a deleted user (#45)', async () => {
+    const login = (await call(base, 'POST', '/auth/login', { body: { ...bob, password: 'bob-password-2' } })).body.data;
+    assert.equal((await call(base, 'DELETE', `/api/crud/user/${bobId}`, { token: adminToken })).status, 200);
+    const res = await call(base, 'POST', '/auth/refresh', { body: { refreshToken: login.refreshToken } });
+    assert.equal(res.status, 401);
+    assert.equal((await call(base, 'GET', '/auth/me', { token: login.accessToken })).body.data.isAuthenticated, false);
+  });
 });

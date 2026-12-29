@@ -14,6 +14,11 @@ is in the "Breaking changes" list of its release.
 - An error response no longer holds row data or an internal message. Before, a duplicate
   value returned the whole row, with protected fields. (#40)
 - An error with a string `code` no longer stops the server process. (#41)
+- A logout now ends the access token. Before, the token stayed valid until it expired. (#46)
+
+### Fixed
+
+- `POST /auth/refresh` returns an access token. Before, a client had to log in again. (#45)
 
 ### Breaking changes
 
@@ -21,6 +26,10 @@ is in the "Breaking changes" list of its release.
 - A 5xx response has the message `Internal server error`. (#41)
 - An error without a numeric `code` returns 500 on register, also an error from
   `onRegister`. Before, it returned 400 with its message. (#41)
+- With `auth.local`, the runtime reads the session store on each request with a token. With
+  the in-memory store, a restart now ends each access token, and a second process denies
+  the tokens of the first. (#46)
+- `POST /auth/refresh` returns 401 for a deleted or archived user. (#45)
 
 ## 0.5.0 - 2026-12-29
 
