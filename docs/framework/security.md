@@ -39,6 +39,14 @@ RLS is the second layer of defense, ensuring that an actor can only access speci
 ### Multi-Subject Identity
 Actors in EngineJS can hold multiple "subjects". `actor.subjects` is a map keyed by subject type, and each value is `{ type, model, id }`. RLS rules map these subject IDs to model fields.
 
+### Actions with no rule
+A model with no policy is not scoped. A model with a rule for some actions denies each action that has no rule. A role or a claim in `bypass` still passes. To open one action to all rows, give it a custom rule that returns `{ "and": [] }`.
+
+The built-in register route creates the user as the `system` role with no subject. A user model with any rule therefore needs a `create` rule that lets that actor pass.
+
+### Deleted rows
+`includeDeleted` needs the delete right on the model: the delete ACL and, when the model has a policy, a `delete` rule. That rule also limits which deleted rows the caller sees. A joined record that is deleted follows the right on its own model.
+
 ### RLS Scoping (Read/List)
 The `RlsEngine` generates abstract "where" clauses that are transformed into Sequelize predicates.
 - **Field rule `{ subject, field }`:** Matches the subject ID of the actor to a field (e.g., `customer_id = 42`).

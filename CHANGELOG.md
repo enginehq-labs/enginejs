@@ -9,6 +9,19 @@ is in the "Breaking changes" list of its release.
 
 ## Unreleased
 
+### Security
+
+- A caller with only the read right could list soft deleted rows with `includeDeleted`. (#49)
+- A forgotten RLS rule left an action open to all rows. (#50)
+
+### Breaking changes
+
+- `includeDeleted` needs the delete right. Without it, the request returns 403. (#49)
+- A model with an RLS rule for some actions denies the actions with no rule. Add a rule
+  for each action that the app uses. A user model with rules needs a `create` rule for
+  register. (#50)
+- With `includeDepth`, `includeArchived` no longer shows deleted joined records. (#49)
+
 ## 0.5.0 - 2026-12-29
 
 ### Added

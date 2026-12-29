@@ -192,6 +192,8 @@ test('docker postgres: workflow db.update is blocked by RLS for inherit actor', 
       subjects: {},
       policies: {
         post: {
+          // The test creates a post of another customer, so create is open to all rows.
+          create: { custom: 'anyRow' },
           update: { subject: 'customer', field: 'customer_id', writeMode: 'validate' } as any,
         },
       },
@@ -216,6 +218,8 @@ test('docker postgres: workflow db.update is blocked by RLS for inherit actor', 
       });
     },
   } as any);
+
+  engine.services.register('rls.custom.anyRow', 'singleton', () => () => ({ and: [] }));
 
   await engine.init();
   const sequelize = engine.services.resolve<any>('db', { scope: 'singleton' });
@@ -354,6 +358,8 @@ test('docker postgres: workflow db.update bypasses ACL/RLS for system actor', as
       subjects: {},
       policies: {
         post: {
+          // The test creates a post of another customer, so create is open to all rows.
+          create: { custom: 'anyRow' },
           update: { subject: 'customer', field: 'customer_id', writeMode: 'validate' } as any,
         },
       },
@@ -378,6 +384,8 @@ test('docker postgres: workflow db.update bypasses ACL/RLS for system actor', as
       });
     },
   } as any);
+
+  engine.services.register('rls.custom.anyRow', 'singleton', () => () => ({ and: [] }));
 
   await engine.init();
   const sequelize = engine.services.resolve<any>('db', { scope: 'singleton' });
