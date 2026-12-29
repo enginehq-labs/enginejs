@@ -2,6 +2,8 @@ import express from 'express';
 import type { Request } from 'express';
 
 import type { Actor, DslRoot, EngineConfig, OrmInitResult } from '@enginehq/core';
+
+import { sendError } from '../http/sendError.js';
 import {
   PipelineValidationError,
   QueryParseError,
@@ -72,9 +74,7 @@ export function createCrudRouter({ getConfig, services }: CrudRouterDeps) {
       if (e instanceof CrudNotFoundError) {
         return res.fail({ code: 404, message: e.message, errors: { root: 'Not found' } });
       }
-      const code = (e && typeof e === 'object' && (e as any).code) || 500;
-      const errors = (e && typeof e === 'object' && (e as any).errors) || { root: 'Error' };
-      return res.fail({ code, message: e?.message || 'Error', errors });
+      return sendError(req, res, e);
     }
   });
 
@@ -104,9 +104,7 @@ export function createCrudRouter({ getConfig, services }: CrudRouterDeps) {
       if (e instanceof CrudNotFoundError) {
         return res.fail({ code: 404, message: e.message, errors: { root: 'Not found' } });
       }
-      const code = (e && typeof e === 'object' && (e as any).code) || 500;
-      const errors = (e && typeof e === 'object' && (e as any).errors) || { root: 'Error' };
-      return res.fail({ code, message: e?.message || 'Error', errors });
+      return sendError(req, res, e);
     }
   });
 
@@ -134,9 +132,7 @@ export function createCrudRouter({ getConfig, services }: CrudRouterDeps) {
       if (e instanceof CrudNotFoundError) {
         return res.fail({ code: 404, message: e.message, errors: { root: 'Not found' } });
       }
-      const code = (e && typeof e === 'object' && (e as any).code) || 500;
-      const errors = (e && typeof e === 'object' && (e as any).errors) || { root: 'Error' };
-      return res.fail({ code, message: e?.message || 'Error', errors });
+      return sendError(req, res, e);
     }
   });
 
@@ -166,9 +162,7 @@ export function createCrudRouter({ getConfig, services }: CrudRouterDeps) {
       if (e instanceof CrudNotFoundError) {
         return res.fail({ code: 404, message: e.message, errors: { root: 'Not found' } });
       }
-      const code = (e && typeof e === 'object' && (e as any).code) || 500;
-      const errors = (e && typeof e === 'object' && (e as any).errors) || { root: 'Error' };
-      return res.fail({ code, message: e?.message || 'Error', errors });
+      return sendError(req, res, e);
     }
   });
 
@@ -194,9 +188,7 @@ export function createCrudRouter({ getConfig, services }: CrudRouterDeps) {
       if (e instanceof CrudNotFoundError) {
         return res.fail({ code: 404, message: e.message, errors: { root: 'Not found' } });
       }
-      const code = (e && typeof e === 'object' && (e as any).code) || 500;
-      const errors = (e && typeof e === 'object' && (e as any).errors) || { root: 'Error' };
-      return res.fail({ code, message: e?.message || 'Error', errors });
+      return sendError(req, res, e);
     }
   });
 
