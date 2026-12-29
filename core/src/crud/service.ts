@@ -311,6 +311,21 @@ function assertFieldsAllowed(
   if (denied.length) throw fieldsDenied(denied);
 }
 
+/**
+ * A client cannot soft delete with a create or an update, because those skip the delete
+ * ACL, RLS and pipelines. The stored values of a live row pass, so a client can send a
+ * record back.
+ */
+function assertNoSoftDelete(values: Record<string, unknown>): void {
+  const denied: string[] = [];
+  if ('deleted' in values && values.deleted !== false) denied.push('deleted');
+  if ('deleted_at' in values && values.deleted_at !== null) denied.push('deleted_at');
+  if (!denied.length) return;
+  const e = new CrudForbiddenError(`Only a delete can set: ${denied.join(', ')}`);
+  (e as any).errors = Object.fromEntries(denied.map((f) => [f, 'Forbidden']));
+  throw e;
+}
+
 function fieldsDenied(fields: string[]): CrudForbiddenError {
   const e = new CrudForbiddenError('Field access denied');
   (e as any).errors = Object.fromEntries(fields.map((f) => [f, 'Forbidden']));
@@ -1074,6 +1089,7 @@ export class CrudService {
       const services = args.options?.services ?? this.pipelineServices();
 
       assertFieldsAllowed(args.actor, spec, 'create', args.values);
+      assertNoSoftDelete(args.values);
       let payload = pruneUnknownPayload(spec, { ...args.values });
       const { body: normalizedBody, joinPayloads } = normalizePayloadMultiFields(spec, payload);
       payload = applyWriteGuard({ guard, payload: normalizedBody });
@@ -1425,6 +1441,7 @@ export class CrudService {
       const services = args.options?.services ?? this.pipelineServices();
 
       assertFieldsAllowed(args.actor, spec, 'update', args.values);
+      assertNoSoftDelete(args.values);
       let payload = pruneUnknownPayload(spec, { ...args.values });
       const { body: normalizedBody, joinPayloads } = normalizePayloadMultiFields(spec, payload);
       payload = applyWriteGuard({ guard, payload: normalizedBody });

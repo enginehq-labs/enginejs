@@ -129,5 +129,13 @@ test('docker postgres: field rules limit responses, queries and writes', async (
     /Field access denied/,
   );
   assert.equal((await users.findByPk(1, { raw: true })).salary, 100);
+  // Only a delete sets the delete columns (#43).
+  for (const values of [{ deleted: true }, { deleted: 'yes' }, { deleted: null }, { deleted_at: new Date() }]) {
+    await assert.rejects(crud.update({ ...user, id: 1, values }), /Only a delete can set/, JSON.stringify(values));
+    await assert.rejects(crud.create({ ...user, values: { email: 'd@x', ...values } }), /Only a delete can set/);
+  }
+  assert.equal((await users.findByPk(1, { raw: true })).deleted, false);
+  // A client that sends a record back with its stored values still works.
+  await crud.update({ ...user, id: 1, values: { email: 'a3@x', deleted: false, deleted_at: null } });
   hidden(await crud.delete({ ...user, id: 1 }), 'salary', 'pin');
 });

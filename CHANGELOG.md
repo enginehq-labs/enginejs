@@ -9,6 +9,15 @@ is in the "Breaking changes" list of its release.
 
 ## Unreleased
 
+### Security
+
+- An actor with the update right could soft delete a row with `{ "deleted": true }`. (#43)
+
+### Breaking changes
+
+- `create` and `update` reject a `deleted` value other than `false`, and a `deleted_at`
+  value other than `null`. A `bypassAclRls` call can still write them. (#43)
+
 ## 0.5.0 - 2026-12-29
 
 ### Added
