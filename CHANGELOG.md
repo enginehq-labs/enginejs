@@ -11,6 +11,9 @@ is in the "Breaking changes" list of its release.
 
 ### Security
 
+- An error response no longer holds row data or an internal message. Before, a duplicate
+  value returned the whole row, with protected fields. (#40)
+- An error with a string `code` no longer stops the server process. (#41)
 - A logout now ends the access token. Before, the token stayed valid until it expired. (#46)
 
 ### Fixed
@@ -19,6 +22,10 @@ is in the "Breaking changes" list of its release.
 
 ### Breaking changes
 
+- A duplicate value returns status 409. Before, it returned 500, or 400 on register. (#40)
+- A 5xx response has the message `Internal server error`. (#41)
+- An error without a numeric `code` returns 500 on register, also an error from
+  `onRegister`. Before, it returned 400 with its message. (#41)
 - With `auth.local`, the runtime reads the session store on each request with a token. With
   the in-memory store, a restart now ends each access token, and a second process denies
   the tokens of the first. (#46)

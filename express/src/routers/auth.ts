@@ -14,6 +14,8 @@ import {
   type AuthSessionStore,
 } from '@enginehq/auth';
 
+import { sendError } from '../http/sendError.js';
+
 const DEFAULT_EMAIL_FIELD = 'email';
 const DEFAULT_PASSWORD_FIELD = 'password';
 const DEFAULT_HASH_FIELD = 'password_hash';
@@ -235,7 +237,7 @@ export function createBuiltinAuthRouter(opts: {
 
       return res.ok({ user, accessToken, refreshToken }, { code: 201 });
     } catch (e: unknown) {
-      return res.fail({ code: 400, message: e instanceof Error ? e.message : String(e) });
+      return sendError(req, res, e);
     }
   });
 
@@ -277,7 +279,7 @@ export function createBuiltinAuthRouter(opts: {
 
       return res.ok({ accessToken, refreshToken });
     } catch (e: unknown) {
-      return res.fail({ code: 500, message: e instanceof Error ? e.message : String(e) });
+      return sendError(req, res, e);
     }
   });
 
@@ -304,17 +306,21 @@ export function createBuiltinAuthRouter(opts: {
       const { sid, refreshToken: nextToken, refreshExpiresAt } = await sessions.rotateRefreshToken(refreshToken);
       const accessToken = signAccessToken(user, sid);
       return res.ok({ accessToken, refreshToken: nextToken, refreshExpiresAt });
-    } catch {
+    } catch (e: unknown) {
       // A fault of the server is not a bad token, so the client keeps its session.
-      return res.fail({ code: 500, message: 'Internal server error' });
+      return sendError(req, res, e);
     }
   });
 
   // ── POST /auth/logout ────────────────────────────────────────────────────
   router.post('/logout', async (req, res) => {
-    const actor = (req as any).actor as Actor | undefined;
-    if (actor?.sessionId) await sessions.revokeSession(actor.sessionId);
-    return res.ok({ ok: true });
+    try {
+      const actor = (req as any).actor as Actor | undefined;
+      if (actor?.sessionId) await sessions.revokeSession(actor.sessionId);
+      return res.ok({ ok: true });
+    } catch (e: unknown) {
+      return sendError(req, res, e);
+    }
   });
 
   // ── GET /auth/me ─────────────────────────────────────────────────────────

@@ -3,6 +3,8 @@ import type { Request } from 'express';
 
 import { AclEngine, safeSync, type EngineConfig, type MigrationRunner } from '@enginehq/core';
 
+import { sendError } from '../http/sendError.js';
+
 function isTruthy(v: unknown) {
   return v === true || v === 1 || v === '1' || v === 'true';
 }
@@ -73,9 +75,7 @@ export function createAdminRouter(deps: { getConfig: () => EngineConfig; getDsl:
       });
       return res.ok(report, { code: 200, pagination: null });
     } catch (e: any) {
-      const code = (e && typeof e === 'object' && (e as any).code) || 500;
-      const errors = (e && typeof e === 'object' && (e as any).errors) || { root: 'Error' };
-      return res.fail({ code, message: e?.message || 'Error', errors });
+      return sendError(req, res, e);
     }
   });
 
@@ -108,9 +108,7 @@ export function createAdminRouter(deps: { getConfig: () => EngineConfig; getDsl:
       const status = await (runner as any).status();
       return res.ok(status, { code: 200, pagination: null });
     } catch (e: any) {
-      const code = (e && typeof e === 'object' && (e as any).code) || 500;
-      const errors = (e && typeof e === 'object' && (e as any).errors) || { root: 'Error' };
-      return res.fail({ code, message: e?.message || 'Error', errors });
+      return sendError(req, res, e);
     }
   });
 
@@ -143,9 +141,7 @@ export function createAdminRouter(deps: { getConfig: () => EngineConfig; getDsl:
       const result = await (runner as any).up();
       return res.ok(result, { code: 200, pagination: null });
     } catch (e: any) {
-      const code = (e && typeof e === 'object' && (e as any).code) || 500;
-      const errors = (e && typeof e === 'object' && (e as any).errors) || { root: 'Error' };
-      return res.fail({ code, message: e?.message || 'Error', errors });
+      return sendError(req, res, e);
     }
   });
 
