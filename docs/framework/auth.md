@@ -39,7 +39,7 @@ When `auth.jwt.accessSecret` is present in `enginejs.config.ts`, the runtime (`r
 
 The built-in resolver:
 1. Reads the `Authorization: Bearer <token>` header.
-2. Calls `verifyActorAccessTokenHS256` to decode and validate the token.
+2. Calls `verifyActorAccessTokenHS256` to decode and validate the token. With `auth.local` or an `authSessionStore` service, it also denies a token of a revoked or expired session.
 3. Returns the decoded `Actor` on success, or the anonymous actor `{ isAuthenticated: false, ... }` on missing/invalid tokens.
 
 A custom `resolveActor` can still be supplied via `enginejs.config.ts` to override this behaviour.
@@ -52,7 +52,7 @@ When `auth.local` is configured, the runtime automatically mounts the following 
 |---|---|---|
 | `POST` | `/auth/register` | Creates a user, hashes password, returns access + refresh tokens |
 | `POST` | `/auth/login` | Verifies credentials, returns token pair |
-| `POST` | `/auth/refresh` | Rotates refresh token, returns new token pair |
+| `POST` | `/auth/refresh` | Reads the user again, rotates the refresh token, returns a new token pair |
 | `POST` | `/auth/logout` | Revokes the current session |
 | `GET`  | `/auth/me` | Returns the resolved `req.actor` |
 

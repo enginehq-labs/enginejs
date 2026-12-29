@@ -9,6 +9,21 @@ is in the "Breaking changes" list of its release.
 
 ## Unreleased
 
+### Security
+
+- A logout now ends the access token. Before, the token stayed valid until it expired. (#46)
+
+### Fixed
+
+- `POST /auth/refresh` returns an access token. Before, a client had to log in again. (#45)
+
+### Breaking changes
+
+- With `auth.local`, the runtime reads the session store on each request with a token. With
+  the in-memory store, a restart now ends each access token, and a second process denies
+  the tokens of the first. (#46)
+- `POST /auth/refresh` returns 401 for a deleted or archived user. (#45)
+
 ## 0.5.0 - 2026-12-29
 
 ### Added
