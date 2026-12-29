@@ -9,6 +9,16 @@ is in the "Breaking changes" list of its release.
 
 ## Unreleased
 
+### Security
+
+- A client could skip a workflow with the `X-Engine-Origin` or `X-Engine-Origin-Chain`
+  header. (#44)
+
+### Breaking changes
+
+- The CRUD router ignores `X-Engine-Origin`, `X-Engine-Origin-Chain` and
+  `X-Engine-Parent-Event-Id`. An HTTP write has the origin `http`. (#44)
+
 ## 0.5.0 - 2026-12-29
 
 ### Added
