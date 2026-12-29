@@ -11,11 +11,18 @@ is in the "Breaking changes" list of its release.
 
 ### Security
 
+- An error response no longer holds row data or an internal message. Before, a duplicate
+  value returned the whole row, with protected fields. (#40)
+- An error with a string `code` no longer stops the server process. (#41)
 - A caller with only the read right could list soft deleted rows with `includeDeleted`. (#49)
 - A forgotten RLS rule left an action open to all rows. (#50)
 
 ### Breaking changes
 
+- A duplicate value returns status 409. Before, it returned 500, or 400 on register. (#40)
+- A 5xx response has the message `Internal server error`. (#41)
+- An error without a numeric `code` returns 500 on register, also an error from
+  `onRegister`. Before, it returned 400 with its message. (#41)
 - `includeDeleted` needs the delete right. Without it, the request returns 403. (#49)
 - A model with an RLS rule for some actions denies the actions with no rule. Add a rule
   for each action that the app uses. A user model with rules needs a `create` rule for
