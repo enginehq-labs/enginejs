@@ -27,6 +27,14 @@ export function orWhere(parts: Array<RlsWhere | null | undefined>): RlsWhere | n
   return { or: xs };
 }
 
+/**
+ * True when a client value is the subject id. A token holds the id as a string, and the
+ * column can be a number, so '5' and 5 are the same id.
+ */
+export function isSubjectId(value: unknown, id: string | number): boolean {
+  return (typeof value === 'string' || typeof value === 'number') && String(value) === String(id);
+}
+
 /** True when a field guard cannot check the filter, so a write must select the written row. */
 export function whereNeedsRowCheck(where: RlsWhere | null | undefined): boolean {
   if (!where) return false;

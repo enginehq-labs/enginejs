@@ -9,6 +9,22 @@ is in the "Breaking changes" list of its release.
 
 ## Unreleased
 
+### Security
+
+- The `init --auth` scaffold protects `password_hash` with a field rule. Before, a filter
+  could read the hash. An app that exists must add the rule to its user model:
+  `"access": { "read": [], "create": ["system"], "update": [] }`. (#47)
+
+### Fixed
+
+- A `validate` write guard accepts the numeric subject ID. Before, the string ID of a token
+  did not match a number. (#48)
+
+### Breaking changes
+
+- A create under a `validate` field rule selects the written row with the rule. A create
+  that leaves the row out of the scope, for example with no owner, is denied. (#48)
+
 ## 0.5.0 - 2026-12-29
 
 ### Added

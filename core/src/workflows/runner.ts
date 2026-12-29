@@ -9,7 +9,7 @@ import type { ServiceRegistry } from '../services/types.js';
 import type { WorkflowRegistry } from '../services/types.js';
 import type { WorkflowOutboxEvent, WorkflowOutboxStatus, WorkflowRunState } from './types.js';
 import type { WorkflowSpec, WorkflowStep, WorkflowValue } from './spec.js';
-import { whereNeedsRowCheck, type RlsWhere } from '../rls/where.js';
+import { isSubjectId, whereNeedsRowCheck, type RlsWhere } from '../rls/where.js';
 import { rlsWhereToSequelize } from '../rls/toSequelizeWhere.js';
 import { CrudService } from '../crud/service.js';
 import type { Logger } from '../observability/types.js';
@@ -365,7 +365,7 @@ export class WorkflowRunner {
 
         if (guard.kind === 'scoped') {
           for (const [k, v] of Object.entries(guard.enforced)) {
-            if (k in set && set[k] !== v) {
+            if (k in set && !isSubjectId(set[k], v)) {
               throw new WorkflowNonRetryableError(`RLS write guard mismatch for ${step.model}.${k}`);
             }
             if (guard.mode === 'enforce' && !(k in set)) set[k] = v;

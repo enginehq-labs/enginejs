@@ -5,7 +5,7 @@ import type { EngineConfig } from '../config/types.js';
 import { AclEngine } from '../acl/engine.js';
 import type { RlsEngine } from '../rls/engine.js';
 import { createRlsEngine } from '../rls/fromServices.js';
-import { whereNeedsRowCheck } from '../rls/where.js';
+import { isSubjectId, whereNeedsRowCheck } from '../rls/where.js';
 import { rlsWhereToSequelize } from '../rls/toSequelizeWhere.js';
 import type { RlsWhere } from '../rls/where.js';
 import type { OrmInitResult } from '../orm/types.js';
@@ -338,7 +338,7 @@ function applyWriteGuard(args: { guard: any; payload: Record<string, unknown> })
   const errors: Record<string, string> = {};
   for (const [k, v] of Object.entries(guard.enforced || {})) {
     if (guard.mode === 'enforce') payload[k] = v;
-    else if (k in payload && payload[k] !== v) errors[k] = 'Forbidden';
+    else if (k in payload && !isSubjectId(payload[k], v as string | number)) errors[k] = 'Forbidden';
   }
   if (Object.keys(errors).length) {
     const e = new CrudForbiddenError('RLS write guard');
@@ -351,6 +351,7 @@ function applyWriteGuard(args: { guard: any; payload: Record<string, unknown> })
 /**
  * A via or custom rule guards no field, so the written row is selected with the rule
  * filter. The count runs in the write transaction, and the throw rolls the write back.
+ * `everyRule` also checks a field rule: a validate create can omit the field.
  */
 async function assertWriteInScope(args: {
   orm: OrmInitResult;
@@ -359,8 +360,9 @@ async function assertWriteInScope(args: {
   id: unknown;
   where: RlsWhere | null;
   transaction: any;
+  everyRule?: boolean;
 }): Promise<void> {
-  if (!whereNeedsRowCheck(args.where)) return;
+  if (!args.where || (!args.everyRule && !whereNeedsRowCheck(args.where))) return;
   const pk = getPrimaryKeyField(args.model);
   const { Op } = getSequelizeLib(args.orm);
   const count = await (args.model as any).count({
@@ -1138,6 +1140,7 @@ export class CrudService {
           id: row?.[getPrimaryKeyField(model)],
           where: writeScope.where,
           transaction: t,
+          everyRule: guard.kind === 'scoped' && guard.mode === 'validate',
         });
 
         if (runPipelines) {

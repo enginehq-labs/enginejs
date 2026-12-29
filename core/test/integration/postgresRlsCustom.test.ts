@@ -45,6 +45,13 @@ test('docker postgres: custom and via RLS rules limit reads and writes', async (
     access: { read: all, create: all, update: all, delete: all },
   });
 
+  write(modelsDir, 'memo', {
+    fields: { id, owner: { type: 'int' }, org: { type: 'int' }, body: { type: 'string' } },
+    access: { read: all, create: all, update: all, delete: all },
+  });
+  const owner = { subject: 'user', field: 'owner' };
+  const ownerOrOrg = { anyOf: [owner, { subject: 'org', field: 'org' }] };
+
   const myTeams = { custom: 'myTeams' };
   const engine = createEngine({
     app: { name: 't', env: 'test' },
@@ -52,7 +59,7 @@ test('docker postgres: custom and via RLS rules limit reads and writes', async (
     dsl: { fragments: { modelsDir, metaDir } },
     auth: { jwt: { accessSecret: 'x'.repeat(32), accessTtl: '1h' }, sessions: { enabled: false, refreshTtlDays: 30, refreshRotate: true } },
     acl: {},
-    rls: { subjects: {}, policies: { note: { list: myTeams, read: myTeams, create: myTeams, update: myTeams, delete: myTeams }, task: { update: viaProject } } },
+    rls: { subjects: {}, policies: { note: { list: myTeams, read: myTeams, create: myTeams, update: myTeams, delete: myTeams }, task: { update: viaProject }, memo: { create: ownerOrOrg, update: ownerOrOrg } } },
   });
   engine.services.register('rls.custom.myTeams', 'singleton', () => ({ actor }: any) => ({
     in: { field: 'team', values: actor.claims.teams },
@@ -108,4 +115,24 @@ test('docker postgres: custom and via RLS rules limit reads and writes', async (
     /RLS write guard/,
   );
   assert.equal((await task.findByPk(1, { raw: true })).project_id, 1);
+
+  // A built-in auth token has a string subject id. The column is a number. (#48)
+  const memo = { actor: { ...actor, subjects: { user: { ...user, id: '5' }, org: { type: 'org', model: 'org', id: '9' } } }, modelKey: 'memo' };
+  const memos = services.resolve<any>('orm', { scope: 'singleton' }).models.memo;
+  await crud.create({ ...memo, values: { owner: 5, body: 'a' } });
+  await crud.create({ ...memo, values: { org: 9, body: 'b' } });
+  await crud.update({ ...memo, id: 1, values: { owner: 5, body: 'a2' } });
+  for (const values of [{ owner: 6 }, { owner: null }, { owner: [5] }, { owner: '05' }]) {
+    await assert.rejects(crud.create({ ...memo, values }), /RLS write guard/, JSON.stringify(values));
+    await assert.rejects(crud.update({ ...memo, id: 1, values }), /RLS write guard/, JSON.stringify(values));
+  }
+  // A row without an owner is out of the scope of the rule.
+  await assert.rejects(crud.create({ ...memo, values: { body: 'none' } }), /RLS write guard/);
+  assert.equal(await memos.count(), 2);
+  // A db.update step needs a row that matches each subject field of the rule.
+  await crud.update({ ...memo, id: 1, values: { org: 9 } });
+  await (runner as any).runStep(
+    { op: 'db.update', model: 'memo', where: { field: 'id', value: 1 }, set: { owner: 5 } },
+    { event: {}, actor: memo.actor },
+  );
 });

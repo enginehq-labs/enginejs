@@ -49,7 +49,7 @@ The `RlsEngine` generates abstract "where" clauses that are transformed into Seq
 ### RLS Write Guards (Create/Update)
 For create and update, RLS operates in one of two modes. The default is `validate`. A delete uses the read scope filter, not a write guard.
 - **`enforce`:** The system overwrites the protected fields with the actor's subject IDs. A value from the client is replaced with no error. Only `{ subject, field }` rules add fields. The guard runs before the pipeline phases and again after `beforePersist`, so a pipeline op cannot change a protected field.
-- **`validate`:** The system checks each protected field that the payload contains, with strict equality, before and after the pipeline phases. A missing field passes and is not filled in. A mismatch denies the request.
+- **`validate`:** The system checks each protected field that the payload contains, before and after the pipeline phases. A value matches when its text is the subject ID, so the number 5 matches the string 5. A missing field is not filled in. On create, the system then selects the written row with the rule filter, so a row with no owner is denied, unless a database default or a pipeline sets one. A mismatch denies the request.
 - **`via` rules:** A `via` rule protects no field. On create and update, the system selects the written row with the `via` subquery inside the write transaction. If the row is out of scope, the write rolls back and the request is denied. A workflow `db.update` step does the same check.
 
 ### Custom RLS rules
