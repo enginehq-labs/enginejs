@@ -39,34 +39,6 @@ function getActor(req: Request): Actor {
   );
 }
 
-function getOrigin(req: Request): string {
-  const h = (req.headers as any)['x-engine-origin'];
-  if (typeof h === 'string' && h.trim()) return h.trim();
-  return 'http';
-}
-
-function getOriginChain(req: Request): string[] | undefined {
-  const h = (req.headers as any)['x-engine-origin-chain'];
-  const raw = Array.isArray(h) ? h[0] : h;
-  if (typeof raw !== 'string' || !raw.trim()) return undefined;
-  const s = raw.trim();
-  try {
-    const parsed = JSON.parse(s);
-    if (Array.isArray(parsed)) {
-      const out = parsed.map((x) => String(x)).map((x) => x.trim()).filter(Boolean);
-      return out.length ? out : undefined;
-    }
-  } catch {}
-  const out = s.split(',').map((x) => x.trim()).filter(Boolean);
-  return out.length ? out : undefined;
-}
-
-function getParentEventId(req: Request): string | number | undefined {
-  const h = (req.headers as any)['x-engine-parent-event-id'];
-  if (typeof h === 'string' && h.trim()) return h.trim();
-  return undefined;
-}
-
 function getServicesForPipeline(req: Request) {
   const svcs = (req as any).services;
   return {
@@ -142,15 +114,10 @@ export function createCrudRouter({ getConfig, services }: CrudRouterDeps) {
       const modelKey = String(req.params.model || '');
       const crud = new CrudService({ services });
 
-      const originChain = getOriginChain(req);
-      const parentEventId = getParentEventId(req);
       const result = await crud.create({
         modelKey,
         actor,
         values: req.body,
-        origin: getOrigin(req),
-        ...(originChain ? { originChain } : {}),
-        ...(parentEventId != null ? { parentEventId } : {}),
         options: { services: getServicesForPipeline(req) },
       });
 
@@ -175,16 +142,11 @@ export function createCrudRouter({ getConfig, services }: CrudRouterDeps) {
       const modelKey = String(req.params.model || '');
       const crud = new CrudService({ services });
 
-      const originChain = getOriginChain(req);
-      const parentEventId = getParentEventId(req);
       const result = await crud.update({
         modelKey,
         id: req.params.id,
         actor,
         values: req.body,
-        origin: getOrigin(req),
-        ...(originChain ? { originChain } : {}),
-        ...(parentEventId != null ? { parentEventId } : {}),
         options: { services: getServicesForPipeline(req) },
       });
 
@@ -210,15 +172,10 @@ export function createCrudRouter({ getConfig, services }: CrudRouterDeps) {
       const modelKey = String(req.params.model || '');
       const crud = new CrudService({ services });
 
-      const originChain = getOriginChain(req);
-      const parentEventId = getParentEventId(req);
       await crud.delete({
         modelKey,
         id: req.params.id,
         actor,
-        origin: getOrigin(req),
-        ...(originChain ? { originChain } : {}),
-        ...(parentEventId != null ? { parentEventId } : {}),
         options: { services: getServicesForPipeline(req) },
       });
 
