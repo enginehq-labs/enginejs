@@ -39,6 +39,8 @@ is in the "Breaking changes" list of its release.
 
 ### Fixed
 
+- **Security:** a workflow `db.update` step could move a row out of a `via` rule scope.
+  0.4.0 and earlier have this defect. (#36)
 - **Security:** `includeDepth` and `<field>_auto_name` returned records that a direct read
   denies, and hashes that a response pipeline removes. 0.4.0 and earlier have this
   defect. (#34)

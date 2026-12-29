@@ -35,11 +35,3 @@ export function whereNeedsRowCheck(where: RlsWhere | null | undefined): boolean 
   if ('or' in where) return where.or.some(whereNeedsRowCheck);
   return false;
 }
-
-export function whereHasCustom(where: RlsWhere | null | undefined): boolean {
-  if (!where) return false;
-  if ('custom' in where) return true;
-  if ('and' in where) return where.and.some(whereHasCustom);
-  if ('or' in where) return where.or.some(whereHasCustom);
-  return false;
-}
