@@ -14,6 +14,7 @@ is in the "Breaking changes" list of its release.
 - An error response no longer holds row data or an internal message. Before, a duplicate
   value returned the whole row, with protected fields. (#40)
 - An error with a string `code` no longer stops the server process. (#41)
+- An actor with the update right could soft delete a row with `{ "deleted": true }`. (#43)
 
 ### Breaking changes
 
@@ -21,6 +22,8 @@ is in the "Breaking changes" list of its release.
 - A 5xx response has the message `Internal server error`. (#41)
 - An error without a numeric `code` returns 500 on register, also an error from
   `onRegister`. Before, it returned 400 with its message. (#41)
+- `create` and `update` reject a `deleted` value other than `false`, and a `deleted_at`
+  value other than `null`. A `bypassAclRls` call can still write them. (#43)
 
 ## 0.5.0 - 2026-12-29
 

@@ -26,7 +26,7 @@ Fragments load from two directories, set by `config.dsl.fragments.metaDir` and `
 Before validation, every model is automatically augmented with mandatory system fields:
 
 - `created_at`, `updated_at`: Timestamps.
-- `deleted`, `deleted_at`: Soft-delete tracking.
+- `deleted`, `deleted_at`: Soft-delete tracking. Only a delete sets them. A `create` or `update` request rejects a `deleted` value other than `false` and a `deleted_at` value other than `null`, unless it uses `bypassAclRls`.
 - `archived`, `archived_at`: Archival tracking.
 - `auto_name`: STRING field (512 chars) used for FK labels (`<field>_auto_name`). The `find` search parameter always searches it.
 - `ui.sort`: Default list sort set to `["-created_at"]` if missing.
