@@ -9,6 +9,8 @@ is in the "Breaking changes" list of its release.
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-29
+
 ### Added
 
 - Field rules. `access` on a field limits which roles read, create and update it. (#31)
@@ -54,6 +56,19 @@ is in the "Breaking changes" list of its release.
   PostgreSQL advisory lock while it applies a migration. (#27)
 - A failed migration no longer leaves partial changes, unless it has
   `transaction: false`. (#27)
+
+### Upgrade
+
+- If `engine.init` throws for an `access` rule or an RLS policy, correct the rule that
+  the error names. Then make sure that the rule gives the access that you want.
+- If a migration has a statement that PostgreSQL refuses in a transaction, set
+  `transaction: false` on the migration. Give the pool two connections or more.
+- If your code reads related records with `includeDepth`, accept `null` and shorter
+  arrays.
+- If your code calls `AclEngine.pruneRead`, pass `{ actor, modelSpec, row }`.
+- If you have a custom `ServiceRegistry`, add the `runInScope` method.
+- If your code reads `RlsWhere` nodes, handle the `in` and `custom` types and a
+  boolean `eq` value.
 
 ## 0.4.0 - 2026-12-28
 
