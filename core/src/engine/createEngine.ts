@@ -10,6 +10,7 @@ import { initSequelizeModelsFromDsl } from '../orm/sequelizeAdapter.js';
 import type { OrmInitResult } from '../orm/types.js';
 import { createRlsEngine } from '../rls/fromServices.js';
 import { validateRlsPolicies } from '../rls/validate.js';
+import { validateAccessRules } from '../acl/validate.js';
 import { DefaultServiceRegistry } from '../services/DefaultServiceRegistry.js';
 import { DefaultPipelineRegistry } from '../services/DefaultPipelineRegistry.js';
 import { DefaultWorkflowRegistry } from '../services/DefaultWorkflowRegistry.js';
@@ -201,6 +202,7 @@ export function createEngine(config: EngineConfig): EngineRuntime {
       throw new Error('Missing required meta model: dsl (create dsl/meta/dsl.json)');
     }
 
+    validateAccessRules(compiled.dsl as DslRoot);
     validateRlsPolicies(config.rls, compiled.dsl as DslRoot);
 
     for (const modelKey of Object.keys(compiled.dsl).filter((k) => k !== '$schema').sort((a, b) => a.localeCompare(b))) {

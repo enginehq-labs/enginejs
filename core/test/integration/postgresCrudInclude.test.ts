@@ -68,6 +68,8 @@ test('docker postgres: a related record follows its ACL, RLS and response pipeli
   const services = engine.services;
   const db = services.resolve<any>('db', { scope: 'singleton' });
   t.after(() => db.close());
+  // A new container restarts Postgres once. Wait until it accepts TCP connections.
+  await waitFor(() => db.authenticate(), 30_000);
   await db.sync({ force: true });
   const crud = services.resolve<any>('crudService', { scope: 'singleton' });
   const system = { isAuthenticated: true, roles: [], claims: {}, subjects: {} };
