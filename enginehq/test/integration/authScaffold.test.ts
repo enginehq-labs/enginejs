@@ -297,6 +297,15 @@ test('docker postgres: enginehq init --auth produces a working and safe auth app
     assert.equal('password_hash' in read.body.data, false);
   });
 
+  await t.test('a filter or a sort cannot read the password hash (#47)', async () => {
+    for (const query of ['filters=password_hash:*pbkdf2*', 'sort=password_hash']) {
+      const res = await call(base, 'GET', `/api/crud/user?${query}`, { token: adminToken });
+      assert.equal(res.status, 403, query);
+    }
+    const write = await call(base, 'PATCH', `/api/crud/user/${bobId}`, { token: adminToken, body: { password_hash: 'x' } });
+    assert.ok([403, 404].includes(write.status), `expected a denial, got ${write.status}`);
+  });
+
   await t.test('logout revokes the session behind the refresh token', async () => {
     const login = await call(base, 'POST', '/auth/login', { body: ada });
     const { accessToken, refreshToken } = login.body.data;

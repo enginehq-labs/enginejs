@@ -304,7 +304,9 @@ export const ops = {
             id: { type: 'int', primary: true, autoIncrement: true },
             email: { type: 'string', required: true, canfind: true },
             password: { type: 'string', save: false },
-            password_hash: { type: 'string' },
+            // No role can read the hash, so no filter or sort can use it.
+            // Register creates the user as 'system'. hashPassword is not checked.
+            password_hash: { type: 'string', access: { read: [], create: ['system'], update: [] } },
             roles: { type: 'string', multi: true },
           },
           indexes: { unique: [['email']], many: [], lower: [] },

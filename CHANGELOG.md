@@ -14,6 +14,14 @@ is in the "Breaking changes" list of its release.
 - An error response no longer holds row data or an internal message. Before, a duplicate
   value returned the whole row, with protected fields. (#40)
 - An error with a string `code` no longer stops the server process. (#41)
+- The `init --auth` scaffold protects `password_hash` with a field rule. Before, a filter
+  could read the hash. An app that exists must add the rule to its user model:
+  `"access": { "read": [], "create": ["system"], "update": [] }`. (#47)
+
+### Fixed
+
+- A `validate` write guard accepts the numeric subject ID. Before, the string ID of a token
+  did not match a number. (#48)
 
 ### Breaking changes
 
@@ -21,6 +29,8 @@ is in the "Breaking changes" list of its release.
 - A 5xx response has the message `Internal server error`. (#41)
 - An error without a numeric `code` returns 500 on register, also an error from
   `onRegister`. Before, it returned 400 with its message. (#41)
+- A create under a `validate` field rule selects the written row with the rule. A create
+  that leaves the row out of the scope, for example with no owner, is denied. (#48)
 
 ## 0.5.0 - 2026-12-29
 
