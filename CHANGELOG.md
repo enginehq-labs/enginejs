@@ -9,6 +9,19 @@ is in the "Breaking changes" list of its release.
 
 ## Unreleased
 
+### Security
+
+- Register no longer accepts any column of the user model. A new user could set a column
+  such as a tenant id. (#42)
+
+### Added
+
+- `auth.local.registerFields` names more columns that register accepts. (#42)
+
+### Breaking changes
+
+- Register ignores each column that is not the email or in `registerFields`. (#42)
+
 ## 0.5.0 - 2026-12-29
 
 ### Added

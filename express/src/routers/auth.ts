@@ -43,6 +43,7 @@ function resolvedCfg(local: AuthLocalConfig) {
     passwordHashField: local.passwordHashField   ?? DEFAULT_HASH_FIELD,
     rolesField:        local.rolesField          ?? DEFAULT_ROLES_FIELD,
     subjectKey:        local.subjectKey          ?? DEFAULT_SUBJECT_KEY,
+    registerFields:    local.registerFields      ?? [],
     onRegister:        local.onRegister,
     buildClaims:       local.buildClaims,
   };
@@ -159,15 +160,20 @@ export function createBuiltinAuthRouter(opts: {
   // ── POST /auth/register ──────────────────────────────────────────────────
   router.post('/register', async (req, res) => {
     try {
-      const body = { ...(req.body as Record<string, unknown>) };
-      const plain = body[cfg.passwordField];
+      const input = (req.body ?? {}) as Record<string, unknown>;
+      const plain = input[cfg.passwordField];
       if (typeof plain !== 'string' || !plain) {
         return res.fail({ code: 400, message: `${cfg.passwordField} is required` });
       }
-      delete body[cfg.passwordField];
-      body[cfg.passwordHashField] = hashPassword(plain);
-      // The client must not choose its own roles.
+      // The client chooses no other column, such as a tenant id.
+      const body: Record<string, unknown> = {};
+      for (const field of [cfg.emailField, ...cfg.registerFields]) {
+        if (Object.hasOwn(input, field)) body[field] = input[field];
+      }
+      // The client must not choose its own id or roles.
+      delete body['id'];
       delete body[cfg.rolesField];
+      body[cfg.passwordHashField] = hashPassword(plain);
 
       const crud = new CrudService({ services });
       const user = (await crud.create({

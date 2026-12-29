@@ -172,6 +172,8 @@ test('docker postgres: builtin auth register -> login -> refresh -> logout flow'
           email: { type: 'string' },
           password_hash: { type: 'string', length: 255 },
           roles: { type: 'jsonb' },
+          display_name: { type: 'string' },
+          org_id: { type: 'int' },
         },
         // Hide the hash from list responses, as the --auth scaffold does. Login must
         // still read it, so login has to skip the response pipeline.
@@ -224,7 +226,7 @@ test('docker postgres: builtin auth register -> login -> refresh -> logout flow'
     auth: {
       jwt: { accessSecret: ACCESS_SECRET, accessTtl: '15m' },
       sessions: { enabled: true, refreshTtlDays: 7, refreshRotate: true },
-      local: { userModel: 'user' },
+      local: { userModel: 'user', registerFields: ['display_name'] },
     },
     acl: {},
     rls: { subjects: {}, policies: {} },
@@ -300,6 +302,17 @@ test('docker postgres: builtin auth register -> login -> refresh -> logout flow'
     });
     assert.equal(me.body.data.isAuthenticated, true);
     assert.equal(me.body.data.roles.includes('admin'), false, 'the client must not choose its roles');
+  });
+
+  await t.test('register stores only the email and the registerFields columns (#42)', async () => {
+    const res = await request(`${url}/auth/register`, {
+      method: 'POST',
+      body: { email: 'eve@example.com', password: 'eve-pass', display_name: 'Eve', org_id: 999, id: 5000 },
+    });
+    assert.equal(res.status, 201);
+    assert.equal(res.body.data.user.display_name, 'Eve');
+    assert.equal(res.body.data.user.org_id ?? null, null);
+    assert.notEqual(res.body.data.user.id, 5000);
   });
 
   await t.test('login does not accept another user\'s password for an unknown email', async () => {
