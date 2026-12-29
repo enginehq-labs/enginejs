@@ -96,6 +96,17 @@ All API responses follow a strict envelope:
 
 An error response is `{ "success": false, "code", "message", "errors" }`.
 
+The CRUD, admin and auth routers set the status of an error as follows:
+
+| Error | Status | Response |
+|---|---|---|
+| a database unique constraint | 409 | `Duplicate value`, and one entry in `errors` for each column |
+| a database model validation | 400 | `Validation failed`, and one entry in `errors` for each column |
+| an error with a numeric `code` from 400 to 499 | that code | the `message` and `errors` of the error |
+| any other error | 500, or a numeric `code` from 500 to 599 | `Internal server error` |
+
+The server logs each 5xx error with the line `[http] request failed`. To send a message to the client from a custom op, a step or `onRegister`, set a numeric `code` on the error.
+
 ## Core CRUD Service
 The `CrudService` in `@enginehq/core` is the engine-room of data operations. It is designed to be usable both as an HTTP backend and as a service for internal system tasks (e.g., within workflows).
 

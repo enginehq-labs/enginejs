@@ -11,6 +11,9 @@ is in the "Breaking changes" list of its release.
 
 ### Security
 
+- An error response no longer holds row data or an internal message. Before, a duplicate
+  value returned the whole row, with protected fields. (#40)
+- An error with a string `code` no longer stops the server process. (#41)
 - Register no longer accepts any column of the user model. A new user could set a column
   such as a tenant id. (#42)
 
@@ -20,6 +23,10 @@ is in the "Breaking changes" list of its release.
 
 ### Breaking changes
 
+- A duplicate value returns status 409. Before, it returned 500, or 400 on register. (#40)
+- A 5xx response has the message `Internal server error`. (#41)
+- An error without a numeric `code` returns 500 on register, also an error from
+  `onRegister`. Before, it returned 400 with its message. (#41)
 - Register ignores each column that is not the email or in `registerFields`. (#42)
 
 ## 0.5.0 - 2026-12-29
