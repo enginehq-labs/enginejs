@@ -50,6 +50,11 @@ export type AuthLocalConfig = {
   rolesField?: string;
   /** RLS subject key mapped to this user. Default: 'user' */
   subjectKey?: string;
+  /**
+   * Columns that register takes from the request body, besides the email and the password.
+   * Default: none. The primary key, the roles and the password hash are never taken.
+   */
+  registerFields?: string[];
   /** Hook called after a successful registration. */
   onRegister?: (user: Record<string, unknown>, engine: unknown) => Promise<void>;
   /** Returns extra claims to embed in the JWT beyond subjects/roles. */

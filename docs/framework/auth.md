@@ -66,6 +66,7 @@ type AuthLocalConfig = {
   passwordHashField?: string;  // persisted hash field (default: 'password_hash')
   rolesField?:       string;   // field providing roles array (default: 'roles')
   subjectKey?:       string;   // RLS subject key (default: 'user')
+  registerFields?:   string[]; // more columns that register accepts (default: none)
 
   // Optional extension hooks
   onRegister?:   (user: Record<string, unknown>, engine: EngineRuntime) => Promise<void>;
@@ -76,7 +77,7 @@ type AuthLocalConfig = {
 ### Password Handling
 Declare the `password` field as `"save": false` in the DSL. It is a virtual field, so the database never stores it.
 
-- `/auth/register` hashes the password with PBKDF2-SHA256 and writes the hash to `passwordHashField`. It ignores a `roles` value in the request body.
+- `/auth/register` hashes the password with PBKDF2-SHA256 and writes the hash to `passwordHashField`. It stores the email and the columns that `registerFields` names. It ignores each other value in the request body, and it never takes `id`, the roles or the password hash. A required column of the user model must be in `registerFields`, or a pipeline must set it.
 - For CRUD writes, declare the `hashPassword` pipeline op in `create.beforePersist` and `update.beforePersist`: `{ "op": "custom", "name": "hashPassword" }`. The optional `args` are `from` (default `password`) and `to` (default `password_hash`). The auth router registers the op when `auth.local` is set, unless the app already registers `pipelines.custom.hashPassword`.
 - To keep the hash out of API responses, add `{ "op": "remove", "fields": ["password_hash"] }` to the `create`, `update`, `delete`, `read` and `list` response phases.
 - A field rule is the other way to hide the hash: `"access": { "read": [], "create": ["system"], "update": [] }`. The register route creates the user with the `system` role, so `system` needs `create`. A `read` limit on the roles field must include `system`, or the register token has no roles.
