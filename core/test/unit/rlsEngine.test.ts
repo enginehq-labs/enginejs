@@ -11,6 +11,14 @@ const baseActor: Actor = {
   claims: {},
 };
 
+test('RlsEngine: an action with no rule is denied when the policy has other rules (#50)', () => {
+  const eng = new RlsEngine({ subjects: {}, policies: { a: { list: { subject: 'u', field: 'owner' } }, empty: {} } });
+  const actor = { isAuthenticated: true, subjects: { u: { type: 'u', model: 'u', id: 1 } }, roles: [], claims: {} };
+  assert.equal(eng.scope({ actor, modelKey: 'a', action: 'delete' }).kind, 'denied');
+  assert.equal(eng.writeGuard({ actor, modelKey: 'a', action: 'create' }).kind, 'denied');
+  assert.equal(eng.scope({ actor, modelKey: 'empty', action: 'delete' }).kind, 'unscoped');
+});
+
 test('RlsEngine: unscoped when no policy exists for model/action', () => {
   const eng = new RlsEngine({ subjects: {}, policies: {} });
   const res = eng.scope({ actor: baseActor, modelKey: 'x', action: 'list' });

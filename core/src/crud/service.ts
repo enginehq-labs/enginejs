@@ -224,6 +224,35 @@ function relatedWhere(
   return rlsWhereToSequelize(orm, modelKey, scope.where);
 }
 
+/**
+ * The filter for the soft deleted rows of a model. A caller sees them only with the delete
+ * right: the delete ACL, and the delete RLS rule, which also limits the deleted rows.
+ * It returns `allowed: false` with a filter for live rows when the caller has no right.
+ */
+function deletedRows(
+  orm: OrmInitResult,
+  { actor, dsl, rls }: RelatedAccess,
+  modelKey: string,
+  includeDeleted: boolean,
+): { allowed: boolean; where: any } {
+  const live = { deleted: false };
+  if (!includeDeleted) return { allowed: true, where: live };
+  const spec = dsl[modelKey];
+  if (!isDslModelSpec(spec)) return { allowed: false, where: live };
+  if (!new AclEngine().can({ actor, modelKey, modelSpec: spec, action: 'delete' }).allow) return { allowed: false, where: live };
+  const scope = rls.scope({ actor, modelKey, action: 'delete' });
+  if (!scope.allow) return { allowed: false, where: live };
+  const mine = rlsWhereToSequelize(orm, modelKey, scope.where);
+  return { allowed: true, where: mine ? { [getSequelizeLib(orm).Op.or]: [live, mine] } : null };
+}
+
+/** deletedRows for the model of the request, where a missing right is an error. */
+function requestedRows(orm: OrmInitResult, access: RelatedAccess, modelKey: string, includeDeleted: boolean): any {
+  const { allowed, where } = deletedRows(orm, access, modelKey, includeDeleted);
+  if (!allowed) throw new CrudForbiddenError('includeDeleted needs the delete right');
+  return where;
+}
+
 async function addFkAutoNames({
   orm,
   dsl,
@@ -538,7 +567,10 @@ async function findToWhere(args: {
         const scopeWhere = rlsWhereToSequelize(orm, targetKey, (scope as any).where);
         if (scopeWhere) targetWhereParts.push(scopeWhere);
       }
-      if (!ast.includeDeleted) targetWhereParts.push({ deleted: false });
+      const deleted = args.enforce
+        ? deletedRows(orm, { actor, dsl, rls: args.rls! }, targetKey, ast.includeDeleted).where
+        : ast.includeDeleted ? null : { deleted: false };
+      if (deleted) targetWhereParts.push(deleted);
       if (!ast.includeArchived) targetWhereParts.push({ archived: false });
       targetWhereParts.push({ auto_name: { [Op.iLike]: pattern } });
 
@@ -600,14 +632,16 @@ function buildIncludeGraph({
   dsl,
   model,
   depth,
-  includeDefaultFilters,
+  includeDeleted,
+  includeArchived,
   access,
 }: {
   orm: OrmInitResult;
   dsl: DslRoot;
   model: any;
   depth: number;
-  includeDefaultFilters: boolean;
+  includeDeleted: boolean;
+  includeArchived: boolean;
   access?: RelatedAccess | undefined;
 }): { include: any[]; relations: IncludedRelation[] } {
   const include: any[] = [];
@@ -635,10 +669,12 @@ function buildIncludeGraph({
     const modelKey = String(child?.name);
     const toMany = kind !== 'BelongsTo';
     const parts: any[] = [];
-    if (includeDefaultFilters) parts.push({ deleted: false }, { archived: false });
+    const deleted = access ? deletedRows(orm, access, modelKey, includeDeleted).where : includeDeleted ? null : { deleted: false };
+    if (deleted) parts.push(deleted);
+    if (!includeArchived) parts.push({ archived: false });
     const visible = access ? relatedWhere(orm, access, modelKey, toMany ? 'list' : 'read') : null;
     if (visible) parts.push(visible);
-    const nested = buildIncludeGraph({ orm, dsl, model: child, depth: depth - 1, includeDefaultFilters, access });
+    const nested = buildIncludeGraph({ orm, dsl, model: child, depth: depth - 1, includeDeleted, includeArchived, access });
     include.push({
       association: as,
       required: false,
@@ -873,7 +909,10 @@ export class CrudService {
       if (used.length) throw fieldsDenied(used);
 
       const whereParts: any[] = [];
-      if (!ast.includeDeleted && (model as any).rawAttributes?.deleted) whereParts.push({ deleted: false });
+      if ((model as any).rawAttributes?.deleted) {
+        const deleted = requestedRows(orm, { actor: args.actor, dsl, rls }, args.modelKey, ast.includeDeleted);
+        if (deleted) whereParts.push(deleted);
+      }
       if (!ast.includeArchived && (model as any).rawAttributes?.archived) whereParts.push({ archived: false });
       const scopeWhere = rlsWhereToSequelize(orm, args.modelKey, (scope as any).where);
       if (scopeWhere) whereParts.push(scopeWhere);
@@ -895,7 +934,8 @@ export class CrudService {
         dsl,
         model,
         depth: ast.includeDepth,
-        includeDefaultFilters: !ast.includeDeleted && !ast.includeArchived,
+        includeDeleted: ast.includeDeleted,
+        includeArchived: ast.includeArchived,
         access: { actor: args.actor, dsl, rls },
       });
 
@@ -995,7 +1035,8 @@ export class CrudService {
       dsl,
       model,
       depth: ast.includeDepth,
-      includeDefaultFilters: !ast.includeDeleted && !ast.includeArchived,
+      includeDeleted: ast.includeDeleted,
+      includeArchived: ast.includeArchived,
     });
 
     const results = (await (model as any).findAll({
@@ -1294,7 +1335,10 @@ export class CrudService {
       if (!scope.allow) throw new CrudForbiddenError((scope as any).reason || 'RLS denied');
 
       const whereParts: any[] = [{ [pk]: args.id }];
-      if (!includeDeleted && (model as any).rawAttributes?.deleted) whereParts.push({ deleted: false });
+      if ((model as any).rawAttributes?.deleted) {
+        const deleted = requestedRows(orm, { actor: args.actor, dsl, rls }, args.modelKey, includeDeleted);
+        if (deleted) whereParts.push(deleted);
+      }
       if (!includeArchived && (model as any).rawAttributes?.archived) whereParts.push({ archived: false });
       const scopeWhere = rlsWhereToSequelize(orm, args.modelKey, (scope as any).where);
       if (scopeWhere) whereParts.push(scopeWhere);
@@ -1305,7 +1349,8 @@ export class CrudService {
         dsl,
         model,
         depth: includeDepth,
-        includeDefaultFilters: !includeDeleted && !includeArchived,
+        includeDeleted,
+        includeArchived,
         access: { actor: args.actor, dsl, rls },
       });
 
@@ -1350,7 +1395,8 @@ export class CrudService {
       dsl,
       model,
       depth: includeDepth,
-      includeDefaultFilters: !includeDeleted && !includeArchived,
+      includeDeleted,
+      includeArchived,
     });
 
     const rawRow = (await (model as any).findOne({ where, include, raw: includeDepth === 0 })) as Record<string, any> | null;

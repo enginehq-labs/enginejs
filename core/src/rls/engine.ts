@@ -101,6 +101,14 @@ function getPolicyForAction(policy: RlsModelPolicy | undefined, action: RlsActio
   return (policy as any)[action] as RlsRuleSet | undefined;
 }
 
+/**
+ * A policy with a rule for some actions denies the other actions. A forgotten rule
+ * must not open an action. A model with no rule at all is not scoped.
+ */
+function hasRules(policy: RlsModelPolicy | undefined): boolean {
+  return Object.values(policy ?? {}).some(Boolean);
+}
+
 export class RlsEngine {
   constructor(
     private readonly config: RlsConfig,
@@ -112,7 +120,10 @@ export class RlsEngine {
 
     const modelPolicy = this.config.policies?.[modelKey];
     const ruleSet = getPolicyForAction(modelPolicy, action);
-    if (!ruleSet) return { kind: 'unscoped', allow: true, where: null };
+    if (!ruleSet) {
+      if (hasRules(modelPolicy)) return { kind: 'denied', allow: false, where: null, reason: 'RLS denied' };
+      return { kind: 'unscoped', allow: true, where: null };
+    }
 
     const where = evalRuleSetToWhere(ruleSet, { actor, modelKey, action, resolveCustom: this.resolveCustom });
     if (!where) return { kind: 'denied', allow: false, where: null, reason: 'RLS denied' };
@@ -134,7 +145,10 @@ export class RlsEngine {
 
     const modelPolicy = this.config.policies?.[modelKey];
     const ruleSet = getPolicyForAction(modelPolicy, action);
-    if (!ruleSet) return { kind: 'unscoped', allow: true, mode: 'none', enforced: {} };
+    if (!ruleSet) {
+      if (hasRules(modelPolicy)) return { kind: 'denied', allow: false, mode: 'deny', enforced: {}, reason: 'RLS denied' };
+      return { kind: 'unscoped', allow: true, mode: 'none', enforced: {} };
+    }
 
     const mode = ((ruleSet as any)?.writeMode as 'enforce' | 'validate' | undefined) ?? 'validate';
     const where = evalRuleSetToWhere(ruleSet, { actor, modelKey, action, resolveCustom: this.resolveCustom });
